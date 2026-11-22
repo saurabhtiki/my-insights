@@ -1,0 +1,13 @@
+{% if problem %}
+<div role="alert" class="alert alert-soft alert-error py-2 text-sm">{{ problem }}</div>
+{% elif split %}
+<div class="space-y-1 rounded-box bg-base-200 p-3 text-sm" role="status">
+  <p class="font-medium">With today's open flagged rows:</p>
+  <ul class="list-disc space-y-1 pl-5">
+    {% for step in split.steps %}<li><b>{{ step.rows }}</b> row(s) → {{ step.text }} {% if step.tasks or step.joins %}<span class="text-base-content/60">({% if step.tasks %}{{ step.tasks }} new task{{ step.tasks|pluralize }}{% endif %}{% if step.tasks and step.joins %}, {% endif %}{% if step.joins %}joins {{ step.joins }} open task{{ step.joins|pluralize }}{% endif %})</span>{% endif %}</li>{% endfor %}
+    {% if split.no_task %}<li><b>{{ split.no_task }}</b> row(s) match no step: they stay flagged, with no task.</li>{% endif %}
+  </ul>
+  {% if split.in_tasks %}<p class="text-base-content/60">{{ split.in_tasks }} row(s) are already in tasks and stay as they are.</p>{% endif %}
+  <p class="text-base-content/60">Nothing is saved yet. Press <b>Save playbook</b> to make these tasks.</p>
+</div>
+{% endif %}

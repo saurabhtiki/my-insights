@@ -19,10 +19,11 @@ from django_datatable import (
     table_response,
 )
 
-from . import charting, conf
+from . import charting, conf, rules
 from .db_loading import DB_TYPES, open_database
 from .linking import describe_sources
 from .loading import UploadRejected, load_file
+from .models import Flag
 from .uploads import MemoryOnlyUploadHandler
 from .workspace import (
     MB,
@@ -124,6 +125,8 @@ def page_context(request, workspace, expired: bool, **extra) -> dict:
         "allow_db": conf.get("ALLOW_DB_IMPORT"),
         "allow_db_connect": conf.get("ALLOW_DB_CONNECT"),
         "allow_ai": conf.get("ALLOW_AI"),
+        "allow_exceptions": conf.get("ALLOW_EXCEPTIONS"),
+        "section": "data",  # the top tab: data (Dashboards) or exceptions
         "pending_databases": list(workspace.pending_databases.values()) if workspace else [],
         "pending_recipe": workspace.pending_recipe if workspace else None,
         "can_save_recipe": bool(workspace and _has_setup(workspace)),
@@ -258,6 +261,7 @@ def _receive_upload(request, handler):
                 "message": f"Loaded as {names} ({rows:,} rows).",
             }
         )
+        results += rules.run_after_load(request, workspace, datasets)
     return panel_response(request, workspace, results, expired)
 
 
@@ -318,12 +322,15 @@ def dataset_detail(request, dataset_id: int):
 
 
 def _dataset_page(request, workspace, dataset, rename_error: str = "", status: int = 200):
-    view = "rows" if request.GET.get("view") == "rows" else "columns"
-    table = (
-        _rows_table(request, workspace, dataset)
-        if view == "rows"
-        else _profile_table(request, dataset)
-    )
+    view = request.GET.get("view")
+    if view not in ("rows", "flagged") or (view == "flagged" and not conf.get("ALLOW_EXCEPTIONS")):
+        view = "columns"
+    if view == "rows":
+        table = _rows_table(request, workspace, dataset)
+    elif view == "flagged":
+        table = _flagged_table(request, dataset)
+    else:
+        table = _profile_table(request, dataset)
     context = page_context(
         request,
         workspace,
@@ -387,21 +394,110 @@ def _profile_table(request, dataset) -> RowsTable:
     )
 
 
+def _open_flags(dataset) -> list:
+    """Open flags of rules on this dataset's name (none when Exceptions & Flags is off)."""
+    if not conf.get("ALLOW_EXCEPTIONS"):
+        return []
+    return list(
+        Flag.objects.filter(dataset_name__iexact=dataset.name, status=Flag.OPEN).select_related(
+            "rule"
+        )
+    )
+
+
 def _rows_table(request, workspace, dataset) -> RowsTable:
+    flags = _open_flags(dataset)
+    key = rules.row_key_sql(dataset, rules.key_columns(dataset.name)) if flags else "NULL"
     with workspace.lock:
         records = workspace.connection.execute(
-            f'SELECT * FROM "{dataset.table_name}" LIMIT {PREVIEW_ROWS}'
+            f'SELECT *, {key} FROM "{dataset.table_name}" LIMIT {PREVIEW_ROWS}'
         ).fetchall()
-    return rows_table(request, records, dataset.columns, "insights-rows", request.path)
+    marks = _marks(flags, [record[-1] for record in records])
+    records = [record[:-1] for record in records]
+    return rows_table(request, records, dataset.columns, "insights-rows", request.path, marks=marks)
+
+
+SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
+
+
+def _marks(flags, row_keys) -> list[dict]:
+    """Per preview row: {"flag_severity", "flag_message"} when a rule flagged it, else {}."""
+    by_row: dict[str, list] = {}
+    for flag in flags:
+        by_row.setdefault(flag.row_id, []).append(flag)
+    marks = []
+    for row_key in row_keys:
+        found = sorted(by_row.get(row_key, []), key=lambda f: SEVERITY_ORDER[f.rule.severity])
+        marks.append(
+            {
+                "flag_severity": found[0].rule.severity,
+                "flag_message": " · ".join(f"{f.rule.name}: {f.message}" for f in found),
+            }
+            if found
+            else {}
+        )
+    return marks
+
+
+def _flagged_table(request, dataset) -> RowsTable:
+    """Flagged rows of this dataset: open and waived, from every rule on its name."""
+    flags = Flag.objects.filter(
+        dataset_name__iexact=dataset.name, status__in=[Flag.OPEN, Flag.WAIVED]
+    ).select_related("rule")
+    rows = [
+        {
+            "severity": flag.rule.get_severity_display(),
+            "flag_severity": flag.rule.severity,
+            "rule": flag.rule.name,
+            "rule_id": flag.rule_id,
+            "row_id": flag.row_id,
+            "group_value": flag.group_value,
+            "amount": flag.amount,
+            "message": flag.message,
+            "flag_message": flag.details or flag.message,
+            "status": flag.get_status_display(),
+        }
+        for flag in sorted(flags, key=lambda f: (SEVERITY_ORDER[f.rule.severity], f.rule.name))
+    ]
+    return RowsTable(
+        request.GET,
+        rows,
+        [
+            Column("severity", "Severity", type=CHOICE),
+            Column("rule", "Rule", type=CHOICE),
+            Column("row_id", "Row id"),
+            Column("group_value", "Group"),
+            Column("amount", "Amount", type=NUMBER),
+            Column("message", "Reason", sortable=False),
+            Column("status", "Status", type=CHOICE),
+        ],
+        table_id="insights-flagged",
+        base_url=request.path,
+        search_fields=("row_id", "group_value", "message", "rule"),
+        search_placeholder="Find a row, group or reason",
+        keep=("view",),
+        noun="flagged rows",
+        default_per_page=25,
+        page_sizes=(25, 50, 100),
+    )
 
 
 def rows_table(
-    request, records, profiles, table_id: str, base_url: str, push_url=True
+    request,
+    records,
+    profiles,
+    table_id: str,
+    base_url: str,
+    push_url=True,
+    marks=None,
+    keep=("view",),
 ) -> RowsTable:
     """A table of data rows. Columns use keys c0, c1… so a column called "page" or "sort"
-    can't clash with the table's own URL settings."""
+    can't clash with the table's own URL settings. `marks`: extra values per row (flags)."""
     keys = [f"c{index}" for index in range(len(profiles))]
     rows = [dict(zip(keys, record, strict=True)) for record in records]
+    for row, mark in zip(rows, marks or [], strict=False):
+        row.update(mark)
     columns = [
         # Yes / No columns get a tick-list showing Yes / No, the same words as the cells.
         Column(key, column.name, type=CHOICE, choices=YES_NO)
@@ -418,7 +514,7 @@ def rows_table(
         push_url=push_url,
         search_fields=tuple(keys),
         search_placeholder="Search these rows",
-        keep=("view",),
+        keep=keep,
         noun="rows",
         default_per_page=25,
         page_sizes=(25, 50, 100),

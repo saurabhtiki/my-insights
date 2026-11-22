@@ -58,10 +58,17 @@ DEFAULTS = {
     # in PLAIN TEXT (keep recipe files inside the company). False: saved empty, asked on load.
     "RECIPE_KEEP_SECRETS": True,
     # AI assistant: the user types an OpenAI-style service address, key and model, then asks in
-    # plain words; the AI fills in the query screen. It sees dataset / column names and types
-    # only, never values. The address follows API_BLOCK_INTERNAL / API_ALLOWED_HOSTS.
+    # plain words; the AI writes SQL for the query screen. It sees dataset / column names and
+    # types only, plus 5 sample rows when the user ticks "Send sample rows". The address follows API_BLOCK_INTERNAL / API_ALLOWED_HOSTS.
     "ALLOW_AI": True,
     "AI_TIMEOUT_SECONDS": 60,
+    "QUERY_RUN_SECONDS": 30,  # longest an SQL query may run on the query screen / a dashboard
+    # Exceptions & Flags: plain-English rules the AI turns into SQL, saved in the host's
+    # database (run `migrate`) and run without AI whenever their dataset is loaded. Rules,
+    # tasks and each flagged row's id, group, amount and message are stored: data at rest.
+    "ALLOW_EXCEPTIONS": True,
+    "RULE_RUN_SECONDS": 30,  # longest one rule's SQL may run, then it stops as "failed"
+    "AI_SAMPLE_ROWS": 5,  # rows sent to the AI when the user ticks "Send sample rows"
     "IDLE_WARN_MINUTES": 25,
     "IDLE_CLEAR_MINUTES": 30,
 }

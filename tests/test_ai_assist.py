@@ -1,4 +1,4 @@
-"""AI assistant: what is sent, how answers become a query, errors, memory and the pages.
+"""AI assistant: what is sent, how answers become an SQL query, errors, memory and pages.
 No real AI: the opener and the address lookup are replaced."""
 
 import html
@@ -33,15 +33,12 @@ SALES = csv_bytes(
     "2026-05-06,Delhi,800,X-78",
     "2026-05-09,Pune,500,X-77",
 )
+SQL = 'SELECT "Branch", SUM("Amount") AS "Sales" FROM "sales" GROUP BY 1 ORDER BY 2 DESC'
 ANSWER = {
-    "dataset": "sales",
-    "group_by": [{"field": "Date", "date_part": "month"}, {"field": "branch"}],
-    "values": [{"field": "Amount", "agg": "sum", "label": "Sales"}],
-    "filters": [{"field": "Date", "op": "this_fy"}],
-    "sort": [{"by": "value", "index": 0, "descending": True}],
-    "top_n": 10,
+    "sql": SQL,
+    "explanation": "Adds up Amount for each branch, biggest first.",
+    "name": "Sales by branch",
     "chart": "line",
-    "note": "Sales per month and branch.",
 }
 
 
@@ -105,7 +102,7 @@ def ask(client, question="monthly sales by branch", **extra):
 
 def test_question_sends_names_and_types_but_no_values(ready, fake):
     response = ask(ready, dataset=str(next(iter(workspace_of(ready).datasets))))
-    assert response.status_code == 204
+    assert response.status_code == 204, response.content.decode()
     [request] = fake.requests
     assert request.full_url == "https://api.example.com/v1/chat/completions"
     assert request.get_header("Authorization") == f"Bearer {KEY}"
@@ -115,7 +112,31 @@ def test_question_sends_names_and_types_but_no_values(ready, fake):
     assert '\\"Amount\\" (number)' in text and '\\"Date\\" (date)' in text
     for value in ("Pune", "Delhi", "1200", "X-77", "2026-04-05"):
         assert value not in text  # no data leaves the server
-    assert 'suggests the dataset \\"sales\\"' in text
+    assert 'Dataset \\"sales\\"' in text and "SELECT" in text
+
+
+def test_sample_rows_only_when_ticked_without_hidden_columns(ready, fake):
+    ask(ready, samples="on", hidden=["Branch"])
+    text = json.dumps(fake.sent())
+    assert "X-77" in text and "1200" in text and "Pune" not in text
+    ask(ready, "only Pune", **{"from": "query", "sql": SQL})  # a follow-up keeps the choice
+    system = fake.sent()["messages"][0]["content"]
+    assert "X-77" in system and "Pune" not in system
+    ask(ready, "fresh")  # the AI page without the tick: no samples
+    assert "X-77" not in json.dumps(fake.sent())
+
+
+def test_only_ticked_datasets_are_described(ready, fake):
+    workspace = workspace_of(ready)
+    ready.post(
+        reverse("my_insights:upload"),
+        {"files": [SimpleUploadedFile("staff.csv", csv_bytes("Name,Dept", "A,IT"), "text/csv")]},
+        headers=HTMX,
+    )
+    sales_id = next(d.dataset_id for d in workspace.datasets.values() if d.name == "sales")
+    ask(ready, tables=[str(sales_id)])
+    text = json.dumps(fake.sent())
+    assert "sales" in text and "staff" not in text
 
 
 def test_notes_are_kept_and_sent_with_every_question(ready, fake):
@@ -128,54 +149,44 @@ def test_notes_are_kept_and_sent_with_every_question(ready, fake):
 # ---------- answer → query screen ----------
 
 
-def test_good_answer_opens_the_query_screen_filled_in(ready, fake):
+def test_good_answer_opens_the_sql_screen_with_its_answer(ready, fake):
     response = ask(ready)
     url = response.headers["HX-Redirect"]
-    assert "ai=" in url and "tab=chart" in url
+    assert url.startswith(reverse("my_insights:query_sql")) and "ai=" in url
     [draft] = workspace_of(ready).ai_drafts.values()
-    spec = draft.spec
-    assert [(g.column, g.date_part) for g in spec.groups] == [("Date", "month"), ("Branch", "")]
-    assert [(v.column, v.agg, v.label) for v in spec.values] == [("Amount", "sum", "Sales")]
-    assert [(f.column, f.op) for f in spec.filters] == [("Date", "this_fy")]
-    assert spec.sorts[0].target == spec.values[0].key and spec.sorts[0].descending
-    assert spec.top_n == 10 and draft.chart_type == "line"
+    assert draft.spec.sql == SQL and draft.chart_type == "line" and draft.name == "Sales by branch"
+    assert list(draft.spec.tables) == ["sales"]
 
-    page = ready.get(url).content.decode()
-    assert "Drafted by AI" in page and "monthly sales by branch" in page
-    assert 'value="line"' in page and "Sales per month and branch." in page
+    page = html.unescape(ready.get(url).content.decode())
+    assert "Written by AI" in page and "monthly sales by branch" in page
+    assert "Adds up Amount for each branch" in page and 'value="Sales by branch"' in page
+    assert "1,700" in page or "1700" in page  # Pune 1200 + 500: the answer is shown
 
 
 def test_answer_in_code_fences_with_words_is_read():
-    text = "Sure!\n```json\n" + json.dumps({"dataset": "x"}) + "\n```"
-    assert ai_assist.parse_answer(text) == {"dataset": "x"}
+    text = "Sure!\n```json\n" + json.dumps({"sql": "x"}) + "\n```"
+    assert ai_assist.parse_answer(text) == {"sql": "x"}
 
 
-def test_count_of_rows_and_total_filter(ready, fake):
-    fake.reply = chat_reply(
-        {
-            "dataset": "SALES",
-            "group_by": [{"field": "Branch"}],
-            "values": [{"field": "*", "agg": "rows"}],
-            "filters": [{"value": 0, "op": "gt", "values": [1]}],
-        }
-    )
-    assert ask(ready).status_code == 204
-    [draft] = workspace_of(ready).ai_drafts.values()
-    assert draft.spec.values[0].agg == "rows"
-    assert draft.spec.filters[0].value_key == draft.spec.values[0].key
-    assert draft.spec.filters[0].values == ["1"]
+def test_ai_question_back_is_shown_and_remembered(ready, fake):
+    fake.reply = chat_reply({"question": "Sales by amount or by count?"})
+    page = html.unescape(ask(ready, "sales").content.decode())
+    assert "The AI asks: Sales by amount or by count?" in page
+    assert workspace_of(ready).ai_history[0][0] == "sales"
+    fake.reply = chat_reply(ANSWER)
+    assert ask(ready, "by amount").status_code == 204
+    assert [m["role"] for m in fake.sent()["messages"]] == ["system", "user", "assistant", "user"]
 
 
 @pytest.mark.parametrize(
     ("answer", "message"),
     [
-        ("I can't help", "did not answer with query settings"),
-        ('{"dataset": "sales", ', "did not answer with query settings"),
-        ({**ANSWER, "dataset": "stock"}, "isn't loaded"),
-        ({**ANSWER, "values": [{"field": "Revenue", "agg": "sum"}]}, "“Revenue”"),
-        ({**ANSWER, "values": [{"field": "Branch", "agg": "sum"}]}, "doesn't work on"),
-        ({**ANSWER, "filters": [{"field": "Branch", "op": "this_fy"}]}, "doesn't work on"),
-        ({"dataset": "sales"}, "nothing to show"),
+        ("I can't help", "did not answer with a query"),
+        ('{"sql": "x", ', "did not answer with a query"),
+        ({**ANSWER, "sql": "DELETE FROM sales"}, "Only a SELECT"),
+        ({**ANSWER, "sql": "SELECT * FROM stock"}, "not one of the datasets"),
+        ({**ANSWER, "sql": "SELECT * FROM read_csv('/etc/passwd')"}, "not allowed"),
+        ({"name": "x"}, "no SQL"),
         ({"error": "No profit column"}, "could not build this: No profit column"),
     ],
 )
@@ -302,11 +313,13 @@ def test_load_models_failure_still_lets_you_type(ready, fake):
 
 def test_follow_up_sends_earlier_turns_and_only_five_are_kept(ready, fake):
     ask(ready, "sales by branch")
-    ask(ready, "show avg also", **{"from": "query"})
+    edited = SQL.replace("DESC", "ASC")
+    ask(ready, "show avg also", **{"from": "query", "sql": edited})
     messages = fake.sent()["messages"]
     assert [m["role"] for m in messages] == ["system", "user", "assistant", "user"]
     assert messages[1]["content"] == "sales by branch"
-    assert json.loads(messages[2]["content"])["dataset"] == "sales"
+    assert json.loads(messages[2]["content"])["sql"] == SQL
+    assert edited in messages[3]["content"]  # the SQL as changed by hand goes too
     for number in range(6):
         ask(ready, f"question {number}")
     history = workspace_of(ready).ai_history
@@ -324,7 +337,7 @@ def test_new_topic_forgets_earlier_questions(ready, fake):
 
 def test_failed_follow_up_shows_in_the_follow_up_box(ready, fake):
     fake.reply = chat_reply({"error": "No such thing"})
-    page = ask(ready, "only Mumbai", **{"from": "query"}).content.decode()
+    page = html.unescape(ask(ready, "only Mumbai", **{"from": "query"}).content.decode())
     assert 'id="ai-followup"' in page and "No such thing" in page and "only Mumbai" in page
 
 
@@ -353,10 +366,11 @@ def test_new_topic_keeps_notes_typed_but_not_sent(ready):
     assert workspace_of(ready).ai_notes == "Code = Item no"
 
 
-def test_true_is_not_a_number_and_a_missing_field_is_refused(ready, fake):
-    fake.reply = chat_reply({**ANSWER, "top_n": True})
-    ask(ready)
-    [draft] = workspace_of(ready).ai_drafts.values()
-    assert draft.spec.top_n is None
-    fake.reply = chat_reply({**ANSWER, "values": [{"agg": "sum"}]})
-    assert "doesn" in html.unescape(ask(ready).content.decode())  # “” isn't a field
+def test_follow_up_on_a_saved_query_keeps_it_and_its_tables(ready, fake):
+    workspace = workspace_of(ready)
+    sales = next(iter(workspace.datasets.values()))
+    sales.name = "Sales 2026"  # renamed: the SQL still says "sales"
+    tables = json.dumps({"sales": sales.dataset_id})
+    ask(ready, "top 1 only", **{"from": "query", "sql": SQL, "tables": tables, "query_id": "7"})
+    [draft] = workspace.ai_drafts.values()
+    assert draft.spec.tables == {"sales": sales.dataset_id} and draft.query_id == 7

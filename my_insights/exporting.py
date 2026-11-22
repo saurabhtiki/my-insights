@@ -24,9 +24,10 @@ from django.utils import timezone
 from django.utils.http import content_disposition_header
 from django_datatable import formula_safe, rows_csv_response
 
-from . import conf, querying
+from . import conf, querying, sql_query
 from .dashboard import filter_ready
 from .querying import BLANK, FILTER_OPS, QueryFailed
+from .workspace import is_sql
 
 logger = logging.getLogger(__name__)
 
@@ -96,8 +97,14 @@ def _csv_cell(value, column):
 # ---------- running the query ----------
 
 
-def _plan(spec, dataset, catalog, cap, today):
-    plan = querying.plan_query(spec, dataset, today=today, catalog=catalog, cap=cap)
+def _top(spec) -> int | None:
+    """A builder query's Top N (SQL queries write their own LIMIT)."""
+    return getattr(spec, "top_n", None)
+
+
+def _plan(workspace, spec, dataset, catalog, cap, today):
+    with workspace.lock:  # an SQL query is checked on the user's database
+        plan = sql_query.plan_any(workspace, spec, dataset, today, catalog, cap)
     if not plan.ok:
         raise ExportFailed(" ".join(plan.problems) or "The query has nothing to export yet.")
     return plan
@@ -106,7 +113,7 @@ def _plan(spec, dataset, catalog, cap, today):
 def _run(workspace, spec, plan, cap):
     try:
         with workspace.lock:
-            return querying.run_query(workspace.connection, plan, spec.top_n, cap=cap)
+            return querying.run_query(workspace.connection, plan, _top(spec), cap=cap)
     except QueryFailed as error:
         raise ExportFailed(str(error)) from error
 
@@ -115,7 +122,7 @@ def csv_response(workspace, spec, dataset, title: str, today=None):
     """Every row of the answer as CSV, streamed."""
     catalog = querying.field_catalog(dataset)
     cap = export_cap()
-    plan = _plan(spec, dataset, catalog, cap, today)
+    plan = _plan(workspace, spec, dataset, catalog, cap, today)
     if plan.across is not None:  # spread into columns in Python: rows are groups, not records
         result = _run(workspace, spec, plan, cap)
         columns = result.columns
@@ -202,14 +209,15 @@ def excel_number_format(column) -> str:
 def excel_response(workspace, spec, dataset, title: str, about: list, today=None):
     """The answer as an .xlsx file, or ExportFailed when it is too big for Excel here."""
     catalog = querying.field_catalog(dataset)
-    columns_guess = max(1, len(_plan(spec, dataset, catalog, 1, today).columns))
+    columns_guess = max(1, len(_plan(workspace, spec, dataset, catalog, 1, today).columns))
     cell_cap = excel_cell_cap()
     rows_cap = min(export_cap(), EXCEL_MAX_ROWS, max(1, cell_cap // columns_guess))
-    plan = _plan(spec, dataset, catalog, rows_cap, today)
+    plan = _plan(workspace, spec, dataset, catalog, rows_cap, today)
     result = _run(workspace, spec, plan, rows_cap)
     cells = len(result.rows) * len(result.columns)
     # A Top N bigger than the cap is cut by the LIMIT without run_query noticing.
-    cut = result.truncated or (bool(spec.top_n) and len(result.rows) >= rows_cap < spec.top_n)
+    top = _top(spec)
+    cut = result.truncated or (bool(top) and len(result.rows) >= rows_cap < top)
     if (cut and rows_cap < export_cap()) or cells > cell_cap:
         logger.info("Excel export of %r refused: too big (%s rows shown)", title, len(result.rows))
         raise ExportFailed(
@@ -339,12 +347,17 @@ def filter_text(item, spec, catalog) -> str:
 def about_rows(spec, dataset, title: str, catalog=None) -> list[tuple[str, str]]:
     """The About sheet's first lines: the query, its data, its filters and the time."""
     catalog = catalog if catalog is not None else querying.field_catalog(dataset)
-    rows = [("Query", title), ("Data", dataset.name)]
+    data = dataset.name
+    if is_sql(spec):
+        data = ", ".join(sorted({name for name in spec.tables})) or data
+    rows = [("Query", title), ("Data", data)]
     filters = [item for item in spec.filters if filter_ready(item)]
     for item in filters:
         box = "Any one of" if item.any_of else "Filter"
         rows.append((box, filter_text(item, spec, catalog)))
-    if spec.top_n:
-        rows.append(("Top", f"{spec.top_n:,} rows"))
+    if _top(spec):
+        rows.append(("Top", f"{_top(spec):,} rows"))
+    if is_sql(spec):
+        rows.append(("SQL", spec.sql[:EXCEL_MAX_TEXT]))
     rows.append(("Exported", timezone.localtime().strftime("%d-%m-%Y %H:%M")))
     return rows

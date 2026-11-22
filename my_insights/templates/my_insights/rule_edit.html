@@ -1,0 +1,87 @@
+{% extends base_template %}
+{% block title %}{% if rule %}Edit {{ rule.name }}{% else %}New rule{% endif %}{% endblock %}
+{% block content %}
+{% include "my_insights/partials/idle_script.html" %}
+<div class="space-y-6" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+  <div class="breadcrumbs text-sm">
+    <ul>
+      <li><a href="{% url 'my_insights:exceptions' %}" title="Back to all rules">Exceptions &amp; Flags</a></li>
+      {% if rule %}<li><a href="{% url 'my_insights:rule_detail' rule.pk %}">{{ rule.name }}</a></li><li>Edit</li>{% else %}<li>New rule</li>{% endif %}
+    </ul>
+  </div>
+
+  {% if rule %}
+    {% with heading="Edit: "|add:rule.name subheading="Tell the AI what to change, or change a setting. Saving makes a new version." %}{% include "my_insights/partials/top_bar.html" %}{% endwith %}
+  {% else %}
+    {% with heading="New rule" subheading="Describe what looks wrong in plain words. The AI writes the check; you see what it finds before saving." %}{% include "my_insights/partials/top_bar.html" %}{% endwith %}
+  {% endif %}
+
+  {% if not ai_ready %}
+  <div role="alert" class="alert alert-soft alert-warning">
+    <span>Set up the AI service first: <a class="link font-medium" href="{% url 'my_insights:ai' %}" title="Type the AI service's address, key and model (kept in memory only)">open Ask AI → Step 1</a>, then come back. {% if rule %}Changing a setting works without AI.{% endif %}</span>
+  </div>
+  {% endif %}
+
+  {% if not rule %}
+  <section class="card card-border bg-base-100" aria-labelledby="rule-setup-heading">
+    <form class="card-body gap-3 p-4" hx-post="{% url 'my_insights:rule_ask' %}" hx-target="#rule-result" hx-swap="outerHTML"
+          hx-disabled-elt="find button" x-data="{ samples: false }">
+      {% csrf_token %}
+      <h2 id="rule-setup-heading" class="card-title text-base">1 · Data and the exception</h2>
+      <div class="grid gap-3 md:grid-cols-2">
+        <label class="form-control block">
+          <span class="label text-sm">Main dataset</span>
+          <select name="main" required class="select select-sm w-full" title="The data whose rows get flagged, e.g. Sales. The rule runs whenever a dataset with this name is loaded.">
+            {% for dataset in datasets %}<option value="{{ dataset.dataset_id }}"{% if main and dataset.dataset_id == main.dataset_id %} selected{% endif %}>{{ dataset.name }}</option>{% endfor %}
+          </select>
+        </label>
+        {% if datasets|length > 1 %}
+        <fieldset class="text-sm">
+          <legend class="label text-sm" title="Other data the check may look things up in, e.g. a price list">Also use <span class="text-base-content/50">(optional)</span></legend>
+          <div class="flex flex-wrap gap-3">
+          {% for dataset in datasets %}<label class="label cursor-pointer gap-1"><input type="checkbox" name="also" value="{{ dataset.dataset_id }}" class="checkbox checkbox-xs">{{ dataset.name }}</label>{% endfor %}
+          </div>
+        </fieldset>
+        {% endif %}
+      </div>
+      <label class="form-control block">
+        <span class="label text-sm">Notes for AI <span class="text-base-content/50">(optional, kept for this session)</span></span>
+        <textarea name="notes" rows="2" maxlength="{{ max_notes }}" class="textarea textarea-sm w-full"
+                  placeholder="Selling price = &quot;net_price&quot; column&#10;Leave out returns (Type = R)"
+                  title="Your words for columns, and anything the AI should know. Names only: don't paste data here.">{{ ai_notes }}</textarea>
+      </label>
+      <div class="rounded-box bg-base-200 p-3 text-sm">
+        <label class="label cursor-pointer gap-2">
+          <input type="checkbox" name="samples" class="checkbox checkbox-sm" x-model="samples">
+          <span title="Helps the AI see how values look (e.g. dates, codes). Off by default: without it the AI sees column names and types only.">Send {{ sample_rows }} sample rows to the AI</span>
+        </label>
+        <div x-show="samples" x-cloak class="mt-2">
+          <p class="mb-1 text-base-content/70">Tick columns to keep OUT of the samples (e.g. customer names):</p>
+          <div class="flex flex-wrap gap-3">
+            {% for dataset in datasets %}{% for column in dataset.columns %}
+            <label class="label cursor-pointer gap-1"><input type="checkbox" name="hidden" value="{{ column.name }}" class="checkbox checkbox-xs">{{ column.name }}{% if datasets|length > 1 %} <span class="text-base-content/50">({{ dataset.name }})</span>{% endif %}</label>
+            {% endfor %}{% endfor %}
+          </div>
+        </div>
+      </div>
+      <label class="form-control block">
+        <span class="label text-sm">The exception</span>
+        <textarea name="text" rows="3" required maxlength="{{ max_prompt }}" class="textarea w-full"
+                  placeholder="e.g. Flag sales where the selling price is more than 15% below the average selling price of the same item over the previous 3 months"
+                  title="What looks wrong, in plain words. Ctrl+Enter sends it."
+                  @keydown.ctrl.enter.prevent="$el.form.requestSubmit()"></textarea>
+      </label>
+      <div class="flex flex-wrap items-center gap-3">
+        <button class="btn btn-primary" title="The AI writes the check, then it runs on your loaded data (nothing is saved yet)"{% if not ai_ready %} disabled{% endif %}>
+          <span class="loading loading-spinner loading-sm htmx-indicator"></span>✨ Write the rule
+        </button>
+        <span class="text-xs text-base-content/60">Starting again here forgets the rule below.</span>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+
+  {% include "my_insights/partials/rule_result.html" %}
+  {% include "my_insights/partials/idle_watch.html" %}
+</div>
+{% endblock %}

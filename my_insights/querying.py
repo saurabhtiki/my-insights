@@ -15,6 +15,7 @@ import dataclasses
 import logging
 import math
 import re
+import threading
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -164,6 +165,7 @@ class QueryPlan:
     cell_params: list = field(default_factory=list)
     across_total_sql: str = ""
     across_total_params: list = field(default_factory=list)
+    timeout: float = 0  # SQL queries: stop after this many seconds (0 = no limit)
 
     @property
     def ok(self) -> bool:
@@ -651,9 +653,17 @@ class QueryFailed(Exception):
     """The query could not run; the message is safe to show."""
 
 
-def _fetch(connection, sql: str, params: list) -> list[tuple]:
+def _fetch(connection, sql: str, params: list, timeout: float = 0) -> list[tuple]:
+    timer = threading.Timer(timeout, connection.interrupt) if timeout else None
+    if timer:
+        timer.start()
     try:
         return connection.execute(sql, params).fetchall()
+    except duckdb.InterruptException as error:
+        logger.info("Query stopped after %s seconds", timeout)
+        raise QueryFailed(
+            f"The query took longer than {timeout:g} seconds and was stopped. Make it simpler."
+        ) from error
     except duckdb.OutOfMemoryException as error:
         logger.warning("Out of memory running a query: %s", error)
         raise QueryFailed("This query needs more memory than allowed per user.") from error
@@ -662,6 +672,9 @@ def _fetch(connection, sql: str, params: list) -> list[tuple]:
         raise QueryFailed(
             f"The query could not be worked out on this data ({_short(error)})."
         ) from error
+    finally:
+        if timer:
+            timer.cancel()
 
 
 def run_query(
@@ -669,7 +682,7 @@ def run_query(
 ) -> QueryResult:
     """Run a planned query. With an Across field, the result is spread into columns.
     `cap`: the most rows to keep (default: the preview cap). Plan with the same cap."""
-    records = _fetch(connection, plan.sql, plan.params)
+    records = _fetch(connection, plan.sql, plan.params, plan.timeout)
     totals = None
     if plan.total_sql:
         total_record = _fetch(connection, plan.total_sql, plan.total_params)[0]
@@ -937,7 +950,10 @@ def _rename_field(workspace, dataset, old: str, new: str) -> None:
 
 
 def spec_items(spec: QuerySpec) -> list:
-    """Every item that names a field: Group by, Across, Values and Filters."""
+    """Every item that names a field: Group by, Across, Values and Filters. An SQL query has
+    none: its SQL is never rewritten (a renamed field shows as a missing column)."""
+    if not isinstance(spec, QuerySpec):
+        return []
     across = [spec.across] if spec.across is not None else []
     return [*spec.groups, *across, *spec.values, *spec.filters]
 

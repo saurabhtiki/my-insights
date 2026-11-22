@@ -5,7 +5,7 @@ import logging
 
 from django.views.decorators.http import require_POST
 
-from . import api_views, db_connect
+from . import api_views, db_connect, rules
 from .api_views import names_and_rows
 from .db_loading import add_pending, load_tables, refresh_from_server
 from .loading import UploadRejected
@@ -61,7 +61,8 @@ def db_import(request, token: str):
         result = {"ok": False, "file": file_name, "message": str(error)}
         return panel_response(request, workspace, [result], expired)
     result = {"ok": True, "file": file_name, "message": f"Loaded as {names_and_rows(datasets)}."}
-    return panel_response(request, workspace, [result], expired)
+    flags = rules.run_after_load(request, workspace, datasets)
+    return panel_response(request, workspace, [result, *flags], expired)
 
 
 @require_POST
@@ -101,4 +102,5 @@ def dataset_refresh(request, dataset_id: int):
         }
     ]
     results += [{"ok": False, "warn": True, "title": "Note", "message": note} for note in notes]
+    results += rules.run_after_load(request, workspace, [dataset])
     return panel_response(request, workspace, results, expired)

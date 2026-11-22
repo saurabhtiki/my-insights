@@ -13,10 +13,10 @@ import logging
 
 import duckdb
 
-from . import conf, linking
+from . import conf, linking, sql_query
 from .loading import fill_samples, quote_name
 from .querying import field_catalog, plan_query
-from .workspace import ColumnProfile, Dataset, ServerBusy, check_capacity
+from .workspace import ColumnProfile, Dataset, ServerBusy, check_capacity, is_sql
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +124,10 @@ def _fill(workspace, dataset: Dataset) -> None:
         raise QueryDatasetFailed("its query or the query's dataset is gone.")
     max_rows = int(conf.get("MAX_ROWS"))
     spec = copy.deepcopy(saved.spec)
-    plan = plan_query(spec, source, catalog=field_catalog(source), cap=max_rows)
+    if is_sql(spec):
+        plan = sql_query.plan_sql(workspace, spec, cap=max_rows)
+    else:
+        plan = plan_query(spec, source, catalog=field_catalog(source), cap=max_rows)
     if not plan.ok:
         raise QueryDatasetFailed(" ".join(plan.problems) or "the query has nothing to show yet.")
     columns, sql, params = plan.columns, plan.sql, plan.params

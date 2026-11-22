@@ -1,0 +1,79 @@
+{% extends base_template %}
+{% load humanize %}
+{% block title %}Exceptions &amp; Flags{% endblock %}
+{% block content %}
+{% include "my_insights/partials/idle_script.html" %}
+<div class="space-y-6">
+  {% with heading="Exceptions & Flags" subheading="Rules that point out odd rows in your data. The AI helps write a rule once; after that it runs on its own each time the data loads." %}
+    {% include "my_insights/partials/top_bar.html" %}
+  {% endwith %}
+  {% include "my_insights/partials/exceptions_tabs.html" %}
+
+  {% if done %}<div role="status" class="alert alert-soft alert-info">{{ done }}</div>{% endif %}
+
+  <div class="flex flex-wrap items-center gap-2">
+    {% if datasets %}
+    <a href="{% url 'my_insights:rule_new' %}" class="btn btn-primary btn-sm"
+       title="Describe an exception in plain words, e.g. “sale price more than 15% below the item's 3-month average”">✨ New rule</a>
+    <form method="post" action="{% url 'my_insights:rules_run_all' %}">
+      {% csrf_token %}
+      <button class="btn btn-sm" title="Run every active rule whose data is loaded now. No AI is used.">▶ Run all</button>
+    </form>
+    {% else %}
+    <div role="alert" class="alert alert-soft alert-warning py-2 text-sm">
+      <span>Load data first (on the <a class="link" href="{% url 'my_insights:home' %}">Dashboards</a> tab). Rules run on loaded data, matched by dataset name.</span>
+    </div>
+    {% endif %}
+  </div>
+
+  <section class="card card-border bg-base-100" aria-labelledby="rules-heading">
+    <div class="card-body gap-3 p-4">
+      <h2 id="rules-heading" class="card-title text-base">Rules</h2>
+      {% if has_rules %}
+      {% include "my_insights/partials/rules_table.html" %}
+      {% else %}
+      <p class="text-sm text-base-content/70">No rules yet. Press <b>New rule</b> and describe what looks wrong, for example “cash ledger accounts with a negative closing balance”.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if key_rows %}
+  <section class="card card-border bg-base-100" aria-labelledby="keys-heading">
+    <div class="card-body gap-3 p-4">
+      <h2 id="keys-heading" class="card-title text-base">Row keys</h2>
+      <p class="text-sm text-base-content/70">Tell the app which column(s) identify a row, e.g. <i>Invoice no</i> + <i>Line</i>. Then a flagged row is recognised again after a reload, so fixed rows clear and waived rows stay waived. Without a key the row number is used, which changes if the file's order changes.</p>
+      <div class="space-y-2">
+      {% for dataset, key in key_rows %}
+        <form method="post" action="{% url 'my_insights:dataset_key' %}" class="flex flex-wrap items-center gap-2 rounded-box bg-base-200 p-2"
+              x-data="{ open: false }">
+          {% csrf_token %}
+          <input type="hidden" name="dataset" value="{{ dataset.dataset_id }}">
+          <span class="font-medium">{{ dataset.name }}</span>
+          <span class="text-sm">→ {% if key %}<b>{{ key|join:" + " }}</b>{% else %}<span class="text-warning" title="Clearing and waiving may mix up rows after a reload">row number</span>{% endif %}</span>
+          <button type="button" class="btn btn-ghost btn-xs" @click="open = !open" title="Pick the columns that identify a row">Change</button>
+          <div x-show="open" x-cloak class="flex w-full flex-wrap items-center gap-3">
+            {% for column in dataset.columns %}
+            <label class="label cursor-pointer gap-1 text-sm"><input type="checkbox" name="columns" value="{{ column.name }}" class="checkbox checkbox-xs"{% if column.name in key %} checked{% endif %}>{{ column.name }}</label>
+            {% endfor %}
+            <button class="btn btn-primary btn-xs" title="Save. Leave all unticked to use the row number.">Save key</button>
+          </div>
+        </form>
+      {% endfor %}
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if audit %}
+  <details class="collapse collapse-arrow border border-base-300 bg-base-100">
+    <summary class="collapse-title text-sm font-medium" title="Who created, changed, waived or deleted what">History</summary>
+    <div class="collapse-content">
+      <ul class="space-y-1 text-sm">
+        {% for entry in audit %}<li><span class="text-base-content/60">{{ entry.at|date:"d-m-Y H:i" }}</span> · <b>{{ entry.who }}</b> {{ entry.action }}: {{ entry.text }}</li>{% endfor %}
+      </ul>
+    </div>
+  </details>
+  {% endif %}
+  {% include "my_insights/partials/idle_watch.html" %}
+</div>
+{% endblock %}

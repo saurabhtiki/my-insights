@@ -64,13 +64,12 @@ def _grid_context(workspace, dashboard, edit: bool, choices: list | None = None)
         # a filter on any of these fields reloads the tile (a note: its live values' fields)
         fields: list[str] = []
         for asked in dash.query_tiles(tile):
-            dataset = dash.tile_source(workspace, asked).dataset
-            if dataset is None:
-                continue
-            if dataset.dataset_id not in names_by_dataset:
-                names = [info.name for info in dash.usable_fields(dataset)]
-                names_by_dataset[dataset.dataset_id] = names
-            fields += [name for name in names_by_dataset[dataset.dataset_id] if name not in fields]
+            source = dash.tile_source(workspace, asked)
+            for dataset in dash.source_datasets(workspace, source):
+                if dataset.dataset_id not in names_by_dataset:
+                    names = [info.name for info in dash.usable_fields(dataset)]
+                    names_by_dataset[dataset.dataset_id] = names
+                fields += [n for n in names_by_dataset[dataset.dataset_id] if n not in fields]
         kind_icon, kind_label, _ = dash.TILE_KINDS[tile.kind]
         item = {
             "tile": tile,
@@ -327,7 +326,7 @@ def _add_from_form(workspace, dashboard, data) -> str:
     elif kind == "kpi":
         query_part, _, value_key = data.get("kpi_value", "").partition(":")
         query = workspace.queries.get(_number(query_part))
-        if query is None or not any(item.key == value_key for item in query.spec.values):
+        if query is None or not dash.has_value(workspace, query, value_key):
             return "Pick a value for the KPI, e.g. Total sales — Sum of Amount."
         dash.add_tile(
             dashboard,
@@ -394,6 +393,7 @@ def _read_note_values(workspace, raw: str, tile_id: int) -> list[NoteValue]:
         logger.warning("Note %s values were not readable: %r", tile_id, raw[:200])
         return []
     values: list[NoteValue] = []
+    memo: dict = {}  # each query's number choices, worked out once
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict):
             continue
@@ -401,7 +401,7 @@ def _read_note_values(workspace, raw: str, tile_id: int) -> list[NoteValue]:
         query = workspace.queries.get(_number(query_part))
         label = _clean(str(item.get("label", "")), querying.MAX_NAME_LENGTH).replace("[", "")
         label = label.replace("]", "").strip()
-        if query is None or not any(value.key == value_key for value in query.spec.values):
+        if query is None or not dash.has_value(workspace, query, value_key, memo):
             continue
         if not label or any(value.label == label for value in values):
             continue

@@ -1,0 +1,100 @@
+<div id="playbook-editor" class="space-y-3" x-data="miPlaybook('playbook-data', '{{ mode|default:'' }}', {{ ai_ready|yesno:'true,false' }})">
+  {{ playbook_form|json_script:"playbook-data" }}
+  {% if note %}<div role="status" class="alert alert-soft alert-info py-2 text-sm">{{ note }}</div>{% endif %}
+  <div role="tablist" class="tabs tabs-box tabs-sm w-fit" aria-label="How to set up the playbook">
+    <button type="button" role="tab" class="tab" :class="mode === 'ai' && 'tab-active'" @click="mode = 'ai'"
+            title="Describe it in plain words. The AI fills in the form once; you check it and save.">✨ With AI</button>
+    <button type="button" role="tab" class="tab" :class="mode === 'form' && 'tab-active'" @click="mode = 'form'"
+            title="Fill in the steps yourself. No AI is used.">✍ Without AI</button>
+  </div>
+
+  <form x-show="mode === 'ai'" x-cloak class="space-y-2" hx-post="{% url 'my_insights:playbook_ask' rule.pk %}" hx-target="#playbook-editor" hx-swap="outerHTML">
+    {% csrf_token %}
+    <input type="hidden" name="playbook" :value="json">
+    {% if not ai_ready %}<div role="alert" class="alert alert-soft alert-warning py-2 text-sm"><span>Save the AI service first (on the Ask AI page of a query), or use <b>Without AI</b>.</span></div>{% endif %}
+    <label class="block">
+      <span class="label text-sm">Describe what to do with the flagged rows</span>
+      <textarea name="text" rows="3" maxlength="{{ max_ask }}" class="textarea w-full"
+                placeholder="e.g. If amount is above 100000: one Investigate task per customer for Sales Head, approval needed. Otherwise one Review task for all rows for Sales Finance, due in 3 days.">{{ ask_text }}</textarea>
+    </label>
+    {% if ask_problem %}<div role="alert" class="alert alert-soft alert-error py-2 text-sm">{{ ask_problem }}</div>{% endif %}
+    <div class="flex items-center gap-2">
+      <button class="btn btn-primary btn-sm" {% if not ai_ready %}disabled{% endif %} title="Only the column names and the rule's description are sent, never your rows">✨ Fill the form</button>
+      <span class="htmx-indicator loading loading-spinner loading-sm" aria-label="Asking the AI"></span>
+    </div>
+  </form>
+
+  <form id="playbook-form" x-show="mode === 'form'" x-cloak class="space-y-3">
+    {% csrf_token %}
+    <input type="hidden" name="playbook" :value="json">
+    <template x-for="(step, i) in steps" :key="i">
+      <div class="space-y-2 rounded-box border border-base-300 bg-base-200/50 p-3">
+        <div class="flex items-center gap-2">
+          <span class="badge badge-neutral badge-sm" x-text="step.otherwise ? 'Otherwise' : 'Step ' + (i + 1)"></span>
+          <span class="text-xs text-base-content/60" x-text="step.otherwise ? 'rows no step above took' : (i ? 'else, if' : 'if')"></span>
+          <span class="flex-1"></span>
+          <button type="button" class="btn btn-ghost btn-xs text-error" @click="removeStep(i)" title="Remove this step">✕</button>
+        </div>
+        <div x-show="!step.otherwise" class="space-y-1">
+          <template x-for="(part, j) in step.when.parts" :key="j">
+            <div class="flex flex-wrap items-center gap-1">
+              <span class="w-10 text-xs text-base-content/60" x-text="j ? step.when.join : 'when'"></span>
+              <select class="select select-xs w-36" x-model="part.column" aria-label="Column" title="A column of the flagged rows">
+                {% for column in playbook_columns %}<option value="{{ column }}">{{ column }}</option>{% endfor %}
+              </select>
+              <select class="select select-xs w-28" x-model="part.op" aria-label="Comparison" title="in / not in: a list like A, B, C. between: two values like 10, 20.">
+                {% for op in playbook_ops %}<option value="{{ op }}">{{ op }}</option>{% endfor %}
+              </select>
+              <input class="input input-xs w-48" x-model="part.value" x-show="part.op !== 'is null'" aria-label="Value"
+                     :placeholder="part.op === 'between' ? 'e.g. 10, 20' : (part.op.endsWith('in') ? 'e.g. A, B, C' : 'e.g. 100000')">
+              <button type="button" class="btn btn-ghost btn-xs" @click="step.when.parts.splice(j, 1)" title="Remove this condition">✕</button>
+            </div>
+          </template>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" class="btn btn-ghost btn-xs" @click="addPart(step)" title="Add another condition to this step">+ condition</button>
+            <select class="select select-xs w-auto" x-model="step.when.join" x-show="step.when.parts.length > 1" aria-label="Join conditions"
+                    title="and: all conditions must be true. or: any one is enough.">
+              <option value="and">and (all true)</option><option value="or">or (any true)</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <label class="text-xs">Task
+            <input class="input input-sm w-full" x-model="step.task" maxlength="200" placeholder="e.g. Investigate" title="What to do, e.g. Send follow-up, Correct entry"></label>
+          <label class="text-xs">Tasks are made
+            <select class="select select-sm w-full" x-model="step.grouping" title="One task for all rows, one per group (e.g. per customer), or one per row">
+              {% for value, label in groupings %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+            </select></label>
+          <label class="text-xs" x-show="step.grouping === 'group'">Group by
+            <select class="select select-sm w-full" x-model="step.group_by" title="One task per value of this column, e.g. per customer">
+              {% for column in playbook_columns %}<option value="{{ column }}">{{ column }}</option>{% endfor %}
+            </select></label>
+          <label class="text-xs">Assign to
+            <input class="input input-sm w-full" x-model="step.assign_to" maxlength="150" list="assignee-names" placeholder="e.g. Collections team" title="A person or team. Can be changed on each task."></label>
+          <label class="text-xs">Due in (days)
+            <input type="number" min="0" max="365" class="input input-sm w-full" x-model.number="step.due_days" title="Days after the task is made"></label>
+          <label class="label cursor-pointer gap-2 self-end text-sm" title="The task waits for someone to press Approve before its rows can be marked done">
+            <input type="checkbox" class="checkbox checkbox-sm" x-model="step.approval"> Approval needed</label>
+        </div>
+        <details class="text-sm">
+          <summary class="cursor-pointer text-xs" title="A message to copy from the task, e.g. a follow-up email">Message template (optional)</summary>
+          <textarea class="textarea textarea-sm mt-1 w-full" rows="4" maxlength="2000" x-model="step.template"
+                    placeholder="Dear {group}, {count} invoices totalling {total} need a check:&#10;{rows}"></textarea>
+          <p class="text-xs text-base-content/60">Placeholders: {group} {count} {total} {rows} {due} {assignee} {rule}</p>
+        </details>
+      </div>
+    </template>
+    <p x-show="!steps.length" class="text-sm text-base-content/70">No steps yet. Add a step, e.g. “if amount &gt; 100000”, and an Otherwise step for the rest.</p>
+    <div class="flex flex-wrap items-center gap-2">
+      <button type="button" class="btn btn-sm" @click="addStep()" title="A step with a condition (if … / else if …)">+ Step</button>
+      <button type="button" class="btn btn-sm" @click="addOtherwise()" x-show="!hasOtherwise" title="The last step: rows no step above took">+ Otherwise</button>
+      <span class="flex-1"></span>
+      <button type="button" class="btn btn-sm" hx-post="{% url 'my_insights:playbook_preview' rule.pk %}" hx-target="#playbook-split"
+              title="See how today's open flagged rows would split into tasks. Nothing is saved.">Preview</button>
+      <button type="button" class="btn btn-primary btn-sm" hx-post="{% url 'my_insights:playbook_save' rule.pk %}" hx-target="#playbook-split"
+              title="Save the steps and make today's tasks. The rule's version doesn't change.">Save playbook</button>
+    </div>
+    <div id="playbook-split" aria-live="polite"></div>
+  </form>
+  <datalist id="assignee-names">{% for name in assignees %}<option value="{{ name }}"></option>{% endfor %}</datalist>
+</div>

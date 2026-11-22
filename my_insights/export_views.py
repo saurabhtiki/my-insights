@@ -20,7 +20,7 @@ from . import exporting, querying
 from .exporting import ExportFailed
 from .query_views import KEY_PATTERN, table_rows
 from .views import page_context
-from .workspace import current_workspace
+from .workspace import current_workspace, is_sql
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ def query_export(request, draft_id: str, fmt: str):
         spec = copy.deepcopy(spec)
     dataset = workspace.datasets[spec.dataset_id]
     title = " ".join(request.GET.get("name", "").split())[: querying.MAX_NAME_LENGTH]
-    title = title or querying.default_name(spec, dataset)
+    title = title or ("SQL query" if is_sql(spec) else querying.default_name(spec, dataset))
     try:
         return _export(workspace, spec, dataset, title, fmt)
     except ExportFailed as error:

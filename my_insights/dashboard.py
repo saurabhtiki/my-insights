@@ -19,9 +19,17 @@ from datetime import date, datetime, timedelta
 from django.utils.html import escape, urlize
 from django.utils.safestring import SafeString, mark_safe
 
-from . import charting, querying
+from . import charting, querying, sql_query
 from .querying import DATE_PARTS, QueryFailed
-from .workspace import Dashboard, DashboardTile, FilterItem, NoteValue, QuerySpec
+from .workspace import (
+    Dashboard,
+    DashboardTile,
+    FilterItem,
+    NoteValue,
+    QuerySpec,
+    is_sql,
+    spec_dataset_ids,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -160,10 +168,37 @@ def tile_source(workspace, tile: DashboardTile) -> TileSource:
         if query is None:
             return TileSource(problem="This query was removed. Remove the tile, or add another.")
         spec, name = query.spec, query.name
-    dataset = workspace.datasets.get(spec.dataset_id)
-    if dataset is None:
+    if any(i not in workspace.datasets for i in spec_dataset_ids(spec)):
         return TileSource(name=name, problem=f"The data “{name}” uses was removed.")
-    return TileSource(spec, dataset, name)
+    return TileSource(spec, workspace.datasets[spec.dataset_id], name)
+
+
+def source_datasets(workspace, source: TileSource) -> list:
+    """Every dataset a tile's question reads (an SQL query may read several)."""
+    if source.spec is None:
+        return []
+    return [workspace.datasets[i] for i in spec_dataset_ids(source.spec)]
+
+
+def value_choices(workspace, query) -> list[tuple[str, str]]:
+    """(value key, label) of a saved query's numbers, for KPIs and note values. An SQL
+    query's numbers are its number columns, keyed by column name (call under the lock)."""
+    if is_sql(query.spec):
+        plan = sql_query.plan_sql(workspace, query.spec)
+        return [(key, column.label) for key, column in sql_query.value_columns(plan)]
+    dataset = workspace.datasets.get(query.spec.dataset_id)
+    if dataset is None:
+        return []
+    catalog = querying.field_catalog(dataset)
+    return [(item.key, querying.value_label(item, catalog)) for item in query.spec.values]
+
+
+def has_value(workspace, query, value_key: str, memo: dict | None = None) -> bool:
+    """`memo`: {query id: choices}, so checking many note values plans each query once."""
+    memo = {} if memo is None else memo
+    if query.query_id not in memo:
+        memo[query.query_id] = value_choices(workspace, query)
+    return any(key == value_key for key, _ in memo[query.query_id])
 
 
 def value_tile(tile: DashboardTile, value: NoteValue) -> DashboardTile:
@@ -203,14 +238,15 @@ def dashboard_fields(workspace, dashboard: Dashboard) -> dict[str, FieldChoice]:
     seen = set()
     for asked in [part for tile in dashboard.tiles for part in query_tiles(tile)]:
         source = tile_source(workspace, asked)  # a note: each live value's query
-        if source.dataset is None or source.dataset.dataset_id in seen:
-            continue
-        seen.add(source.dataset.dataset_id)
-        for info in usable_fields(source.dataset):
-            fields.setdefault(
-                info.name,
-                FieldChoice(info.name, info.kind, info.kind_class, source.dataset.dataset_id),
-            )
+        for dataset in source_datasets(workspace, source):
+            if dataset.dataset_id in seen:
+                continue
+            seen.add(dataset.dataset_id)
+            for info in usable_fields(dataset):
+                fields.setdefault(
+                    info.name,
+                    FieldChoice(info.name, info.kind, info.kind_class, dataset.dataset_id),
+                )
     return fields
 
 
@@ -414,8 +450,11 @@ def tile_query(workspace, dashboard, tile, fields, clicks, view: TileView):
     if source.problem:
         return None
     dataset = source.dataset
-    catalog = querying.field_catalog(dataset)
     spec = copy.deepcopy(source.spec)
+    if is_sql(spec):  # filters go on its tables' rows (sql_query.plan_sql)
+        catalog = sql_query.catalog(workspace, spec)
+    else:
+        catalog = querying.field_catalog(dataset)
     wanted = [
         (item, fields[item.column].kind_class)
         for item in dashboard.filters
@@ -445,12 +484,12 @@ def build_tile(workspace, dashboard, tile, fields, clicks, today=None) -> TileVi
     if tile.kind == "kpi":
         _kpi(workspace, tile, spec, dataset, catalog, view, today)
         return view
-    plan = querying.plan_query(spec, dataset, today=today, catalog=catalog)
+    plan = sql_query.plan_any(workspace, spec, dataset, today=today, catalog=catalog)
     if not plan.ok:
         view.problem = " ".join(plan.problems) or "The query has nothing to show yet."
         return view
     try:
-        result = querying.run_query(workspace.connection, plan, spec.top_n)
+        result = querying.run_query(workspace.connection, plan, getattr(spec, "top_n", None))
     except QueryFailed as error:
         view.problem = str(error)
         return view
@@ -462,7 +501,9 @@ def build_tile(workspace, dashboard, tile, fields, clicks, today=None) -> TileVi
     saved = workspace.charts[tile.chart_id]
     chart = copy.deepcopy(saved.spec)  # build_chart points it at fields the query still has
     chart_spec, chart_plan, rows = spec, plan, result.rows
-    if plan.across is not None:
+    if is_sql(spec):  # label columns → X / colours, number columns → values
+        chart_spec, chart_plan, rows = sql_query.chart_parts(plan, result.rows)
+    elif plan.across is not None:
         chart_spec = querying.long_spec(spec)
         chart_plan = querying.plan_query(chart_spec, dataset, today=today, catalog=catalog)
         rows = result.long_rows
@@ -478,7 +519,10 @@ def build_tile(workspace, dashboard, tile, fields, clicks, today=None) -> TileVi
 
 def kpi_spec(spec: QuerySpec, value_key: str) -> QuerySpec | None:
     """The question a KPI asks: one value's grand total over the rows passing the row filters
-    (Group by, Across, sorts, Top N and total filters are left out)."""
+    (Group by, Across, sorts, Top N and total filters are left out). An SQL query is
+    asked as it is: the KPI reads its first row."""
+    if is_sql(spec):
+        return copy.deepcopy(spec)
     item = next((value for value in spec.values if value.key == value_key), None)
     if item is None:
         return None
@@ -490,6 +534,9 @@ def kpi_spec(spec: QuerySpec, value_key: str) -> QuerySpec | None:
 
 
 def _kpi(workspace, tile, spec, dataset, catalog, view: TileView, today) -> None:
+    if is_sql(spec):
+        _sql_kpi(workspace, tile, spec, view, today)
+        return
     question = kpi_spec(spec, tile.value_key)
     if question is None:
         view.problem = f"The value this KPI showed is no longer in the query “{view.name}”."
@@ -508,6 +555,33 @@ def _kpi(workspace, tile, spec, dataset, catalog, view: TileView, today) -> None
     view.kpi_label = tile.title or column.label
     view.kpi_value = querying.format_value(value, column) or "—"
     view.notes = plan.notes
+
+
+def _sql_kpi(workspace, tile, spec, view: TileView, today) -> None:
+    """An SQL query's KPI: the chosen number column of its first row."""
+    plan = sql_query.plan_sql(workspace, spec, today=today)
+    if not plan.ok:
+        view.problem = " ".join(plan.problems)
+        logger.info("SQL KPI tile %s not shown: %s", tile.tile_id, view.problem)
+        return
+    column = dict(sql_query.value_columns(plan)).get(tile.value_key)
+    if column is None:
+        view.problem = f"The number this KPI showed is no longer in the query “{view.name}”."
+        logger.info("SQL KPI tile %s: value %s gone", tile.tile_id, tile.value_key)
+        return
+    try:
+        result = querying.run_query(workspace.connection, plan)
+    except QueryFailed as error:
+        view.problem = str(error)
+        return
+    value = result.rows[0][column.key] if result.rows else None
+    view.kpi_label = tile.title or column.label
+    view.kpi_value = querying.format_value(value, column) or "—"
+    view.notes = list(plan.notes)
+    if len(result.rows) > 1:
+        view.notes.append(
+            f"The query gives {len(result.rows):,} rows: the KPI uses the first row only."
+        )
 
 
 # ---------- notes: simple formatting and live values ----------
@@ -655,11 +729,6 @@ def kpi_choices(workspace) -> list[tuple[str, str]]:
     """("query id:value key", "Query name — Value") for the KPI picker."""
     choices = []
     for query in workspace.queries.values():
-        dataset = workspace.datasets.get(query.spec.dataset_id)
-        if dataset is None:
-            continue
-        catalog = querying.field_catalog(dataset)
-        for item in query.spec.values:
-            label = querying.value_label(item, catalog)
-            choices.append((f"{query.query_id}:{item.key}", f"{query.name} — {label}"))
+        for key, label in value_choices(workspace, query):
+            choices.append((f"{query.query_id}:{key}", f"{query.name} — {label}"))
     return choices

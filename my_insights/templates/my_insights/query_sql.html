@@ -1,0 +1,47 @@
+{% extends base_template %}
+{% block title %}{% if chart_saved %}{{ chart_saved.name }}{% elif saved %}{{ saved.name }}{% else %}New SQL query{% endif %}{% endblock %}
+{% block extra_head %}
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
+{% endblock %}
+{% block content %}
+{% include "my_insights/partials/idle_script.html" %}
+<div class="space-y-6" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+  <div class="breadcrumbs text-sm">
+    <ul>
+      <li><a href="{% url 'my_insights:home' %}" title="Back to all your uploaded data">Your data</a></li>
+      <li><a href="{% url 'my_insights:dataset' dataset.dataset_id %}" title="This dataset's columns and rows">{{ dataset.name }}</a></li>
+      {% if saved %}<li>{% if chart_saved %}<a href="{% url 'my_insights:query_sql' %}?open={{ saved.query_id }}" title="Open the query this chart follows">{{ saved.name }}</a>{% else %}{{ saved.name }}{% endif %}</li>{% endif %}
+      {% if chart_saved %}<li>📊 {{ chart_saved.name }}</li>{% elif not saved %}<li>New SQL query</li>{% endif %}
+    </ul>
+  </div>
+
+  {% with heading="SQL query" subheading="Write or change the SQL, press Run, then Save. Only reading is allowed: nothing in your data can change." %}
+    {% include "my_insights/partials/top_bar.html" %}
+  {% endwith %}
+
+  {% include "my_insights/partials/sql_screen.html" %}
+  {% include "my_insights/partials/idle_watch.html" %}
+</div>
+
+{% include "my_insights/partials/chart_script.html" %}
+<script>
+  function sqlScreen() {
+    return {
+      showTab(tab) {
+        const form = document.getElementById("query-form");
+        form.querySelector("[name=tab]").value = tab;
+        htmx.trigger(form, "submit");
+      },
+    };
+  }
+  // ---- warn before leaving with unsaved changes ----
+  if (!window.queryLeaveGuard) {
+    window.queryLeaveGuard = true;
+    document.body.addEventListener("query-saved", () => { window.querySaved = true; });
+    window.addEventListener("beforeunload", (event) => {
+      const dirty = document.querySelector("#query-form [name=dirty]");
+      if (dirty && dirty.value === "1" && !window.querySaved) { event.preventDefault(); event.returnValue = ""; }
+    });
+  }
+</script>
+{% endblock %}

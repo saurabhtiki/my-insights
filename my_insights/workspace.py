@@ -126,10 +126,42 @@ class QuerySpec:
 
 
 @dataclass
+class SqlSpec:
+    """A question written as SQL (by the AI or by hand). Holds no data. `tables` maps each
+    name the SQL reads (e.g. "Sales") to a dataset id, so renaming that dataset later, or a
+    recipe loading it under another name, keeps the SQL working."""
+
+    sql: str
+    tables: dict[str, int] = field(default_factory=dict)
+    explanation: str = ""  # the AI's plain words about it, shown under the SQL box
+    # Dashboard filters put on its tables' rows for one tile (never saved with the query).
+    filters: list[FilterItem] = field(default_factory=list)
+
+    @property
+    def dataset_ids(self) -> list[int]:
+        return list(dict.fromkeys(self.tables.values()))
+
+    @property
+    def dataset_id(self) -> int:
+        """The first dataset read: the query's "home" for links and lists (0 = none)."""
+        ids = self.dataset_ids
+        return ids[0] if ids else 0
+
+
+def is_sql(spec) -> bool:
+    return isinstance(spec, SqlSpec)
+
+
+def spec_dataset_ids(spec) -> list[int]:
+    """Every dataset a question reads: one for a builder query, all its tables for SQL."""
+    return spec.dataset_ids if isinstance(spec, SqlSpec) else [spec.dataset_id]
+
+
+@dataclass
 class SavedQuery:
     query_id: int
     name: str
-    spec: QuerySpec
+    spec: QuerySpec | SqlSpec
 
 
 @dataclass
@@ -174,7 +206,7 @@ class SavedChart:
     name: str
     spec: ChartSpec
     query_id: int | None = None
-    own_query: QuerySpec | None = None
+    own_query: QuerySpec | SqlSpec | None = None
 
 
 @dataclass
@@ -380,6 +412,11 @@ class Workspace:
         self.ai_notes = ""
         self.ai_history: list[tuple[str, str]] = []
         self.ai_drafts: dict = {}
+        # "Send sample rows" on the Ask AI page, and the columns left out of them; kept for
+        # follow-ups from the query screen: (send, [hidden column names]).
+        self.ai_samples: tuple[bool, list[str]] = (False, [])
+        # Exception rules being written (rules.RuleDraft by key), memory only until saved.
+        self.rule_drafts: dict = {}
 
     def new_dashboard_id(self) -> int:
         dashboard_id = self._next_dashboard_id
@@ -391,7 +428,7 @@ class Workspace:
         self._next_chart_id += 1
         return chart_id
 
-    def chart_query(self, chart: SavedChart) -> QuerySpec | None:
+    def chart_query(self, chart: SavedChart) -> QuerySpec | SqlSpec | None:
         """The question a chart draws: its saved query's, or its own."""
         if chart.query_id is not None:
             saved = self.queries.get(chart.query_id)
@@ -407,7 +444,7 @@ class Workspace:
         found = []
         for chart in self.charts.values():
             spec = self.chart_query(chart)
-            if spec is not None and spec.dataset_id in ids:
+            if spec is not None and ids & set(spec_dataset_ids(spec)):
                 found.append(chart)
         return found
 
@@ -436,7 +473,7 @@ class Workspace:
 
     def queries_of(self, dataset_ids) -> list[SavedQuery]:
         ids = set(dataset_ids)
-        return [query for query in self.queries.values() if query.spec.dataset_id in ids]
+        return [query for query in self.queries.values() if ids & set(spec_dataset_ids(query.spec))]
 
     def unique_name(self, wanted: str, ignore_id: int | None = None) -> str:
         taken = {
@@ -460,7 +497,7 @@ class Workspace:
             return dataset.link.source_ids()
         if dataset.query_id is not None:
             query = self.queries.get(dataset.query_id)
-            return [query.spec.dataset_id] if query else []
+            return spec_dataset_ids(query.spec) if query else []
         return []
 
     def dependants(self, dataset_id: int) -> list[Dataset]:

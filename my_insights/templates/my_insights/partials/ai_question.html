@@ -5,20 +5,32 @@
     <h2 id="ai-question-heading" class="card-title text-base">2 · Your question</h2>
     {% if done %}<div role="status" class="alert alert-soft alert-success py-2 text-sm">{{ done }}</div>{% endif %}
     {% if problem %}<div role="alert" class="alert alert-soft alert-error py-2 text-sm">{{ problem }}</div>{% endif %}
-    <div class="grid gap-3 md:grid-cols-2">
-      <label class="form-control block">
-        <span class="label text-sm">Dataset <span class="text-base-content/50">(optional hint)</span></span>
-        <select name="dataset" class="select select-sm w-full" title="Leave on “AI picks”, or point the AI at one dataset. It may still pick another if your question needs it.">
-          <option value="">AI picks</option>
-          {% for dataset in datasets %}<option value="{{ dataset.dataset_id }}"{% if dataset.dataset_id == hint %} selected{% endif %}>{{ dataset.name }}</option>{% endfor %}
-        </select>
+    <input type="hidden" name="dataset" value="{{ hint|default_if_none:'' }}">
+    <fieldset class="text-sm">
+      <legend class="label text-sm" title="The datasets the AI may read. None ticked = all of them.">Datasets for the AI <span class="text-base-content/50">(none ticked = all)</span></legend>
+      <div class="flex flex-wrap gap-3">
+        {% for dataset in datasets %}<label class="label cursor-pointer gap-1"><input type="checkbox" name="tables" value="{{ dataset.dataset_id }}" class="checkbox checkbox-xs"{% if dataset.dataset_id == hint or dataset.dataset_id in picked %} checked{% endif %}>{{ dataset.name }}</label>{% endfor %}
+      </div>
+    </fieldset>
+    <label class="form-control block">
+      <span class="label text-sm">Notes for AI <span class="text-base-content/50">(optional, kept for this session)</span></span>
+      <textarea name="notes" rows="2" maxlength="{{ max_notes }}" class="textarea textarea-sm w-full"
+                placeholder="Item code = &quot;Item no&quot; column&#10;Sale value = &quot;Net Amt&quot;"
+                title="Your words for fields, so the AI picks the right column. Sent with every question until you change it. Names only: don't paste data here.">{{ ai_notes }}</textarea>
+    </label>
+    <div class="rounded-box bg-base-200 p-3 text-sm" x-data="{ samples: {{ ai_samples.0|yesno:'true,false' }} }">
+      <label class="label cursor-pointer gap-2">
+        <input type="checkbox" name="samples" class="checkbox checkbox-sm" x-model="samples">
+        <span title="Helps the AI see how values look (e.g. dates, codes). Off by default: without it the AI sees names and types only.">Send {{ sample_rows }} sample rows of each dataset to the AI</span>
       </label>
-      <label class="form-control block">
-        <span class="label text-sm">Notes for AI <span class="text-base-content/50">(optional, kept for this session)</span></span>
-        <textarea name="notes" rows="2" maxlength="{{ max_notes }}" class="textarea textarea-sm w-full"
-                  placeholder="Item code = &quot;Item no&quot; column&#10;Sale value = &quot;Net Amt&quot;"
-                  title="Your words for fields, so the AI picks the right column. Sent with every question until you change it. Names only: don't paste data here.">{{ ai_notes }}</textarea>
-      </label>
+      <div x-show="samples" x-cloak class="mt-2">
+        <p class="mb-1 text-base-content/70">Tick columns to keep OUT of the samples (e.g. customer names):</p>
+        <div class="flex flex-wrap gap-3">
+          {% for dataset in datasets %}{% for column in dataset.columns %}
+          <label class="label cursor-pointer gap-1"><input type="checkbox" name="hidden" value="{{ column.name }}" class="checkbox checkbox-xs"{% if column.name in ai_samples.1 %} checked{% endif %}>{{ column.name }}{% if datasets|length > 1 %} <span class="text-base-content/50">({{ dataset.name }})</span>{% endif %}</label>
+          {% endfor %}{% endfor %}
+        </div>
+      </div>
     </div>
     <label class="form-control block">
       <span class="label text-sm">Question</span>
@@ -38,8 +50,8 @@
     </div>
     {% endif %}
     <div class="flex flex-wrap items-center gap-3">
-      <button class="btn btn-primary" title="Send the question (Ctrl+Enter). The query screen opens filled in.">
-        <span class="loading loading-spinner loading-sm htmx-indicator"></span>✨ Draft query
+      <button class="btn btn-primary" title="Send the question (Ctrl+Enter). The AI writes SQL and the query screen opens with its answer.">
+        <span class="loading loading-spinner loading-sm htmx-indicator"></span>✨ Write the query
       </button>
       <span class="text-xs text-base-content/60">Nothing is saved until you press Save on the query screen.</span>
     </div>

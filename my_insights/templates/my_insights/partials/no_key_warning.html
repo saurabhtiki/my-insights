@@ -1,0 +1,3 @@
+<div role="alert" class="alert alert-soft alert-warning text-sm">
+  <span>“{{ dataset_name }}” has no row key, so rows are known by their row number. Rules are shared by dataset name: if someone loads a different “{{ dataset_name }}” file, its row 4 counts as the same row, and flags clear or open wrongly. Set a key (e.g. Invoice no) under <a class="link" href="{% url 'my_insights:exceptions' %}">Row keys</a>.</span>
+</div>

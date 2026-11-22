@@ -1,9 +1,10 @@
 """The "Ask AI" page: the service's settings, Notes for AI and the question box.
 
-A good answer opens the query screen filled in (?ai=<key>), where the user checks it and
-presses Save. The key is kept in the in-memory workspace only and never sent back to the page.
+A good answer opens the SQL query screen with the AI's SQL (?ai=<key>), where the user sees
+the answer, changes it by hand or asks for changes, and presses Save. The key is kept in the in-memory workspace only and never sent back to the page.
 """
 
+import json
 import logging
 
 from django.http import Http404, HttpResponse
@@ -12,7 +13,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
 from . import ai_assist, conf
-from .ai_assist import MAX_NOTES, MAX_QUESTION, AiError, AiSettings
+from .ai_assist import MAX_NOTES, MAX_QUESTION, AiError, AiQuestion, AiSettings
 from .views import home_after_expiry, page_context
 from .workspace import current_workspace
 
@@ -41,6 +42,8 @@ def _ai_context(workspace, **extra) -> dict:
         "ai_history": [question for question, _ in workspace.ai_history],
         "max_question": MAX_QUESTION,
         "max_notes": MAX_NOTES,
+        "sample_rows": conf.get("AI_SAMPLE_ROWS"),
+        "ai_samples": workspace.ai_samples,
         **extra,
     }
 
@@ -144,17 +147,56 @@ def _hint(params, workspace) -> int | None:
     return int(value) if value.isdigit() and int(value) in workspace.datasets else None
 
 
+def _picked_datasets(request, workspace, hint) -> list:
+    """The datasets the AI is told about: the ticked ones (AI page), the SQL's own tables
+    (a follow-up from the query screen), else the hint, else all of them."""
+    if request.POST.get("from") == "query":  # only the SQL's own tables: nothing else is sent
+        tables = _posted_tables(request.POST.get("tables"), workspace)
+        picked = [workspace.datasets[i] for i in dict.fromkeys(tables.values())]
+        if picked:
+            return picked
+    ids = [int(v) for v in request.POST.getlist("tables") if v.isdigit()]
+    picked = [workspace.datasets[i] for i in dict.fromkeys(ids) if i in workspace.datasets]
+    if picked:
+        return picked
+    if hint:
+        return [workspace.datasets[hint]]
+    return list(workspace.datasets.values())
+
+
+def _posted_tables(text: str, workspace) -> dict:
+    try:
+        raw = json.loads(text or "{}")
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): v for k, v in raw.items() if isinstance(v, int) and v in workspace.datasets}
+
+
 @require_POST
 def ai_draft(request):
-    """Ask the AI. Good answer → the query screen filled in; else the problem, question kept."""
+    """Ask the AI. Good answer → the SQL query screen with it; else the problem (or the AI's
+    question back), with the question kept."""
     workspace, response = _workspace_or_none(request)
     if response:
         return response
     question = " ".join(request.POST.get("question", "").split())
+    from_query = request.POST.get("from") == "query"
     with workspace.lock:
         if "notes" in request.POST:
             workspace.ai_notes = request.POST["notes"].strip()[:MAX_NOTES]
         hint = _hint(request.POST, workspace)
+        if not from_query:  # the AI page's sample-rows choice, kept for follow-ups
+            workspace.ai_samples = (
+                request.POST.get("samples") == "on",
+                request.POST.getlist("hidden")[:500],
+            )
+        send_samples, hidden = workspace.ai_samples
+        old_tables = _posted_tables(request.POST.get("tables"), workspace) if from_query else {}
+        query_id = None
+        if from_query and request.POST.get("query_id", "").isdigit():
+            query_id = int(request.POST["query_id"])
         settings = workspace.ai_settings
         problem = ""
         if settings is None:
@@ -164,23 +206,33 @@ def ai_draft(request):
         elif len(question) > MAX_QUESTION:
             problem = f"Keep the question under {MAX_QUESTION:,} characters."
         else:
-            hint_name = workspace.datasets[hint].name if hint else ""
-            messages = ai_assist.build_messages(workspace, question, hint_name)
+            datasets = _picked_datasets(request, workspace, hint)
+            messages = ai_assist.build_messages(
+                workspace,
+                question,
+                datasets,
+                send_samples,
+                hidden,
+                request.POST.get("sql", "") if from_query else "",
+            )
     if not problem:
         try:
             answer_text = ai_assist.ask(settings, messages)  # no lock: this may take a while
             answer = ai_assist.parse_answer(answer_text)
             with workspace.lock:
-                draft = ai_assist.to_draft(workspace, answer, question)
+                try:
+                    draft = ai_assist.to_draft(workspace, answer, question, old_tables)
+                except AiQuestion:  # remembered, so the user's reply follows the question
+                    ai_assist.remember(workspace, question, answer)
+                    raise
                 ai_assist.remember(workspace, question, answer)
+                draft.query_id = query_id
                 key = ai_assist.keep_draft(workspace, draft)
         except AiError as error:
             problem = str(error)
     if not problem:
-        logger.info("AI drafted a query on dataset %s", draft.spec.dataset_id)
-        url = reverse("my_insights:query") + f"?ai={key}"
-        if draft.chart_type:
-            url += "&tab=chart"
+        logger.info("AI wrote SQL on %s", list(draft.spec.tables))
+        url = reverse("my_insights:query_sql") + f"?ai={key}"
         return HttpResponse(status=204, headers={"HX-Redirect": url})
     logger.info("AI draft not made: %s", problem)
     with workspace.lock:
@@ -189,11 +241,13 @@ def ai_draft(request):
             hint=hint,
             question=question,
             problem=problem,
+            ai_problem=problem,
             datasets=list(workspace.datasets.values()),
+            picked=[int(v) for v in request.POST.getlist("tables") if v.isdigit()],
         )
     template = (
-        "my_insights/partials/ai_followup.html"
-        if request.POST.get("from") == "query"
+        "my_insights/partials/ai_sql_followup.html"
+        if from_query
         else "my_insights/partials/ai_question.html"
     )
     return render(request, template, context)

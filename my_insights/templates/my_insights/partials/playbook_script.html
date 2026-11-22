@@ -1,0 +1,26 @@
+<script>
+  // The playbook form: steps checked in order (if / else if / otherwise), sent as JSON.
+  function miPlaybook(dataId, mode, aiReady) {
+    const steps = JSON.parse(document.getElementById(dataId).textContent || "[]");
+    return {
+      steps,
+      mode: mode || (steps.length || !aiReady ? "form" : "ai"),
+      get json() { return JSON.stringify(this.steps); },
+      get hasOtherwise() { return this.steps.some((step) => step.otherwise); },
+      blank(otherwise) {
+        return {
+          when: { join: "and", parts: otherwise ? [] : [{ column: "amount", op: ">", value: "" }] },
+          otherwise, task: "", grouping: "all", group_by: "group_value", assign_to: "",
+          due_days: 3, approval: false, template: "",
+        };
+      },
+      addStep() {
+        const at = this.hasOtherwise ? this.steps.length - 1 : this.steps.length;
+        this.steps.splice(at, 0, this.blank(false));
+      },
+      addOtherwise() { if (!this.hasOtherwise) this.steps.push(this.blank(true)); },
+      removeStep(index) { this.steps.splice(index, 1); },
+      addPart(step) { step.when.parts.push({ column: "amount", op: ">", value: "" }); },
+    };
+  }
+</script>

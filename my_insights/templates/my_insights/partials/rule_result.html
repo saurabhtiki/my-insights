@@ -1,0 +1,107 @@
+{% load humanize %}
+<div id="rule-result" class="space-y-4">
+  {% if problem %}<div role="alert" class="alert alert-soft alert-error">{{ problem }}</div>{% endif %}
+  {% if draft %}
+    {% if draft.question %}
+    <div role="status" class="alert alert-soft alert-info"><span><b>The AI asks:</b> {{ draft.question }} <span class="text-base-content/70">Answer in the box below.</span></span></div>
+    {% endif %}
+
+    {% if draft.sql %}
+    <section class="card card-border bg-base-100" aria-labelledby="rule-check-heading">
+      <div class="card-body gap-3 p-4">
+        <h2 id="rule-check-heading" class="card-title text-base">2 · Check what it finds</h2>
+        {% if draft.explanation %}<p class="text-sm">{{ draft.explanation }}</p>{% endif %}
+        {% with preview=draft.preview %}{% if preview %}
+          {% if preview.problem %}
+          <div role="alert" class="alert alert-soft alert-warning text-sm">{{ preview.problem }}</div>
+          {% else %}
+          <div class="stats stats-horizontal border border-base-300">
+            <div class="stat py-2"><div class="stat-title">Rows checked</div><div class="stat-value text-xl tabular-nums">{{ preview.rows_checked|intcomma }}</div></div>
+            <div class="stat py-2"><div class="stat-title">Flagged</div><div class="stat-value text-xl tabular-nums {% if preview.flagged %}text-warning{% endif %}">{{ preview.flagged|intcomma }}</div></div>
+            <div class="stat py-2"><div class="stat-title">Took</div><div class="stat-value text-xl tabular-nums">{{ preview.seconds|floatformat:2 }}s</div></div>
+          </div>
+          {% endif %}
+          {% if preview.rows %}
+          <div>
+            <h3 class="mb-1 text-sm font-medium">Flagged rows {% if preview.flagged > preview.rows|length %}(first {{ preview.rows|length|intcomma }}){% endif %}</h3>
+            {% include "my_insights/partials/preview_table.html" with table=flagged_table %}
+          </div>
+          {% elif not preview.problem %}
+          <p class="text-sm text-base-content/70">Nothing is flagged in the loaded data. That may be right, or the rule may be too strict.</p>
+          {% endif %}
+          {% if other_table %}
+          <details class="text-sm">
+            <summary class="cursor-pointer" title="A few rows the rule did NOT flag, to compare">Rows not flagged (for comparison)</summary>
+            <div class="mt-1">{% include "my_insights/partials/preview_table.html" with table=other_table %}</div>
+          </details>
+          {% endif %}
+        {% endif %}{% endwith %}
+
+        {% if draft.settings %}
+        <form class="flex flex-wrap items-end gap-3 rounded-box bg-base-200 p-3" hx-post="{% url 'my_insights:rule_settings' draft.key %}"
+              hx-target="#rule-result" hx-swap="outerHTML" hx-disabled-elt="find button">
+          {% csrf_token %}
+          <span class="w-full text-sm font-medium" title="Numbers taken out of the rule so you can change them without the AI">Settings</span>
+          {% for name, value in draft.settings.items %}
+          <label class="form-control">
+            <span class="label text-xs">{{ name }}</span>
+            <input name="{{ name }}" value="{{ value }}" class="input input-sm w-32" title="Used in the SQL as ${{ name }}">
+          </label>
+          {% endfor %}
+          <button class="btn btn-sm" title="Run the check again with these values (no AI)"><span class="loading loading-spinner loading-xs htmx-indicator"></span>Apply</button>
+        </form>
+        {% endif %}
+
+        <details class="text-sm">
+          <summary class="cursor-pointer" title="The exact check that runs. It only reads your data, never changes it.">SQL</summary>
+          <pre class="mt-1 overflow-x-auto rounded-box bg-base-200 p-3 text-xs"><code>{{ draft.sql }}</code></pre>
+          {% if draft.columns %}<p class="mt-1 text-base-content/70">Columns it needs: {% for name, columns in draft.columns.items %}{{ name }}: {{ columns|join:", " }}{% if not forloop.last %}; {% endif %}{% endfor %}. If one goes missing, the rule shows “needs attention”.</p>{% endif %}
+        </details>
+      </div>
+    </section>
+    {% endif %}
+
+    <section class="card card-border bg-base-100" aria-label="Change the rule">
+      <form class="card-body gap-2 p-4" hx-post="{% url 'my_insights:rule_ask' %}" hx-target="#rule-result" hx-swap="outerHTML" hx-disabled-elt="find button">
+        {% csrf_token %}
+        <input type="hidden" name="draft" value="{{ draft.key }}">
+        <label class="form-control block">
+          <span class="label text-sm">{% if draft.question %}Your answer{% else %}Change it <span class="text-base-content/50">(optional)</span>{% endif %}</span>
+          <textarea name="text" rows="2" maxlength="{{ max_prompt }}" class="textarea textarea-sm w-full" required
+                    placeholder="e.g. Ignore invoices below 1,000"
+                    title="Tell the AI what to change. It keeps the rest. Ctrl+Enter sends it."
+                    @keydown.ctrl.enter.prevent="$el.form.requestSubmit()"></textarea>
+        </label>
+        <div><button class="btn btn-sm btn-secondary btn-soft" title="Send to the AI; the check runs again"{% if not ai_ready %} disabled{% endif %}><span class="loading loading-spinner loading-xs htmx-indicator"></span>✨ {% if draft.question %}Answer{% else %}Refine{% endif %}</button></div>
+      </form>
+    </section>
+
+    {% if draft.sql and draft.preview and not draft.preview.problem %}
+    <section class="card card-border bg-base-100" aria-labelledby="rule-save-heading">
+      <form class="card-body gap-3 p-4" hx-post="{% url 'my_insights:rule_save' draft.key %}" hx-target="#rule-result" hx-swap="outerHTML" hx-disabled-elt="find button">
+        {% csrf_token %}
+        <h2 id="rule-save-heading" class="card-title text-base">3 · Save the rule</h2>
+        {% if no_key %}{% include "my_insights/partials/no_key_warning.html" with dataset_name=draft.dataset_names.0 %}{% endif %}
+        <div class="grid gap-3 md:grid-cols-4">
+          <label class="form-control block md:col-span-2">
+            <span class="label text-sm">Name</span>
+            <input name="name" required maxlength="200" value="{{ rule.name|default:'' }}" class="input input-sm w-full" placeholder="e.g. Price below 3-month average" title="A short name for the list of rules">
+          </label>
+          <label class="form-control block">
+            <span class="label text-sm">Scope</span>
+            <input name="scope" maxlength="100" value="{{ rule.scope|default:'' }}" class="input input-sm w-full" placeholder="e.g. Sales" title="The area it belongs to, e.g. Sales or Cash flow">
+          </label>
+          <label class="form-control block">
+            <span class="label text-sm">Severity</span>
+            <select name="severity" class="select select-sm w-full" title="How urgent its flagged rows are. High ones are shown in red.">
+              {% for value, label in severities %}<option value="{{ value }}"{% if rule and rule.severity == value or not rule and value == "medium" %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </label>
+        </div>
+        <label class="label cursor-pointer gap-2 text-sm"><input type="checkbox" name="active" class="checkbox checkbox-sm" checked> <span title="Active rules run every time their data is loaded or refreshed">Active: run it whenever “{{ draft.dataset_names.0 }}” is loaded</span></label>
+        <div><button class="btn btn-primary" title="Save it for everyone on this site, then run it on the loaded data"><span class="loading loading-spinner loading-sm htmx-indicator"></span>Save rule</button></div>
+      </form>
+    </section>
+    {% endif %}
+  {% endif %}
+</div>

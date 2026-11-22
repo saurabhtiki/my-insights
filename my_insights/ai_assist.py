@@ -1,17 +1,19 @@
-"""AI assistant: a question in plain words → the query screen's boxes, filled in.
+"""AI assistant: a question in plain words → an SQL query on the query screen (phase 11c).
 
-The AI sees only dataset names, column names and types (never a value or a row) and
-answers with the boxes as JSON, never SQL. That JSON is checked here, field by field, and
-turned into a QuerySpec; the user looks at the filled screen before anything is saved.
+The AI sees the picked datasets' names, field names and types, plus a few sample rows only
+when the user ticks "Send sample rows" (sensitive columns left out). It answers with JSON
+holding the SQL, a plain explanation and a name, or a question back. The SQL is checked (one
+read-only SELECT on loaded datasets) and opens on the query screen, where the user sees the
+result, can change the SQL by hand or ask for changes, and presses Save.
 
 Any "OpenAI-style" service works: POST {address}/chat/completions, GET {address}/models
 (OpenAI, Claude's compatible endpoint, Groq, OpenRouter, a local Ollama …). The address goes
 through the same safety rules as Import from API. Python's own urllib: no extra package.
 
-    "monthly sales by branch this FY as a line chart"
-    → {"dataset": "sales", "group_by": [{"field": "Date", "date_part": "month"},
-       {"field": "Branch"}], "values": [{"field": "Amount", "agg": "sum"}],
-       "filters": [{"field": "Date", "op": "this_fy"}], "chart": "line"}
+    "sales by branch as a bar chart"
+    → {"sql": "SELECT \"Branch\", SUM(\"Amount\") AS \"Sales\" FROM \"Sales\" GROUP BY 1",
+       "explanation": "Adds up Amount for each branch.", "name": "Sales by branch",
+       "chart": "bar"}
 """
 
 import http.client
@@ -23,10 +25,10 @@ import urllib.request
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from . import api_import, charting, conf, querying
+from . import api_import, charting, conf, querying, sql_check, sql_query
 from .api_import import ApiFailed, safe_url
-from .querying import AGGREGATIONS, DATE_PARTS, FILTER_OPS, MAX_FIELD_NAME_LENGTH
-from .workspace import FilterItem, GroupItem, QuerySpec, SortItem, ValueItem
+from .loading import display_value
+from .workspace import SqlSpec
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +36,6 @@ MAX_QUESTION = 1000
 MAX_NOTES = 1000
 MAX_HISTORY = 5  # earlier questions (and the AI's answers) sent with a follow-up
 MAX_DRAFTS = 5  # AI drafts waiting to be opened on the query screen (browser tabs)
-MAX_ITEMS = 30  # per box, as on the query screen
 MAX_REPLY_BYTES = 256 * 1024
 MAX_MODELS_BYTES = 4 * 1024 * 1024  # some services list hundreds of models
 MAX_MODELS = 500
@@ -67,10 +68,12 @@ class AiSettings:
 class AiDraft:
     """An AI answer waiting to open on the query screen."""
 
-    spec: QuerySpec
+    spec: SqlSpec
     chart_type: str  # "" = the screen's own pick
     question: str
-    note: str  # the AI's one-line explanation
+    note: str  # the AI's plain explanation
+    name: str = ""  # the AI's suggested query name
+    query_id: int | None = None  # a saved SQL query being changed (Save updates it)
 
 
 # ---------- talking to the service ----------
@@ -202,74 +205,62 @@ def ask(settings: AiSettings, messages: list[dict]) -> str:
 
 # ---------- the question ----------
 
-INSTRUCTIONS = """You turn a question about tabular data into the settings of a query builder.
-Answer with ONE JSON object and nothing else (no SQL, no explanation outside the JSON).
-
-Shape:
+INSTRUCTIONS = """You write ONE DuckDB SQL query that answers a question about the user's data.
+Answer with ONE JSON object and nothing else:
 {
-  "dataset": "<dataset name, exactly as listed>",
-  "group_by": [{"field": "<field>", "date_part": "<date part, date fields only, else omit>"}],
-  "across": null or {"field": "<field>", "date_part": "..."},
-  "values": [{"field": "<field, or * to count rows>", "agg": "<aggregation>", "label": "<optional heading>"}],
-  "filters": [{"field": "<field>", "op": "<row filter op>", "values": ["..."], "any_of": false}
-              or {"value": <index into values, 0 = first>, "op": "<total filter op>", "values": ["..."]}],
-  "sort": [{"by": "group" or "value", "index": <0-based index into group_by or values>, "descending": true}],
-  "top_n": null or <number of rows to keep, used with sort>,
-  "chart": "<chart type, or empty>",
-  "note": "<one short sentence saying what you built>"
+  "sql": "<one SELECT statement>",
+  "explanation": "<one or two plain sentences a non-technical person understands>",
+  "name": "<a short name for the query, e.g. Sales by branch>",
+  "chart": "<chart type, or empty>"
 }
-If the question cannot be answered with these datasets, answer {"error": "<short reason, naming what is missing>"}.
+If you must ask the user something first (the question is unclear), answer {"question": "<your question>"}.
+If it cannot be answered with these datasets, answer {"error": "<short reason, naming what is missing>"}.
 
 Rules:
-- Use only datasets and fields listed below, spelled exactly. Never invent a field.
-- "group_by" = the rows of the answer (e.g. per Branch, per Month of Date). "across" spreads one field into columns.
-- "values" = numbers to work out. A field marked "total" is already a total: use agg "formula".
-- Count of rows: {"field": "*", "agg": "rows"}.
-- Aggregations: AGGS. sum / avg / median only on number fields.
-- Date parts: PARTS. Financial year runs April to March (fy, fy_quarter).
-- Row filter ops by field kind: ROW_OPS.
-  Text "in" / "not_in" take the exact values in "values". Number ops take one number ("between" two).
-  Date "between" takes two dates as YYYY-MM-DD; "last_days" takes one number of days; the others take no values.
-- Total filter ops (on a value's total, e.g. sales over 1000): TOTAL_OPS.
-- "Top 10 by sales" = sort that value descending + "top_n": 10.
+- Read only the datasets listed below, by name, in double quotes (e.g. "Sales"). Use only their fields, spelled exactly, in double quotes.
+- One SELECT only (WITH blocks are fine). Never change data. No files, no other tables, no parameters ($x or ?): write values in the SQL.
+- Give result columns short readable names with AS, e.g. SUM("Amount") AS "Sales".
+- Put rows in a sensible order (ORDER BY). The financial year runs April to March.
 - Chart types: CHARTS. Pick one only if asked for a chart or it clearly helps, else "".
-- A follow-up question changes your previous answer: keep what the user did not ask to change.
+  For a chart, put the label column (e.g. Branch, Month) first and the number columns after it.
+- A follow-up changes your previous SQL: keep what the user did not ask to change.
 """
 
 
-def _instructions() -> str:
-    row_ops = "; ".join(
-        f"{kind}: {', '.join(op for op, _ in ops)}"
-        for kind, ops in FILTER_OPS.items()
-        if kind != "total"
-    )
-    return (
-        INSTRUCTIONS.replace("AGGS", ", ".join(AGGREGATIONS))
-        .replace("PARTS", ", ".join(DATE_PARTS))
-        .replace("ROW_OPS", row_ops)
-        .replace("TOTAL_OPS", ", ".join(op for op, _ in FILTER_OPS["total"]))
-        .replace("CHARTS", ", ".join(charting.CHART_TYPES))
-    )
-
-
-def describe_datasets(workspace) -> str:
-    """Every dataset's name and fields with their kinds. No values, no rows."""
+def describe_tables(workspace, datasets, send_samples: bool = False, hidden=()) -> str:
+    """Each dataset's name and fields with their kinds; sample rows only when asked for,
+    without the hidden columns. Call while holding the workspace lock."""
+    hidden_set = {name.casefold() for name in hidden}
     lines = []
-    for dataset in workspace.datasets.values():
-        lines.append(f'Dataset "{dataset.name}":')
+    for dataset in datasets:
+        lines.append(f'Dataset "{dataset.name}" ({dataset.row_count:,} rows):')
         for name, info in querying.field_catalog(dataset).items():
-            if info.error:
+            if info.error or info.is_total:
                 continue
-            kind = info.kind_class
-            if info.calculated:
-                kind += ", calculated, total" if info.is_total else ", calculated"
+            kind = info.kind_class + (", calculated" if info.calculated else "")
             lines.append(f'  - "{name}" ({kind})')
+        shown = [c.name for c in dataset.columns if c.name.casefold() not in hidden_set]
+        if send_samples and shown:
+            count = int(conf.get("AI_SAMPLE_ROWS"))
+            select = ", ".join(sql_check.quote(name) for name in shown)
+            rows = workspace.connection.execute(
+                f"SELECT {select} FROM {sql_check.quote(dataset.table_name)} LIMIT {count}"
+            ).fetchall()
+            lines.append(f"  Sample rows ({', '.join(shown)}):")
+            lines += ["    " + " | ".join(display_value(value) for value in row) for row in rows]
     return "\n".join(lines)
 
 
-def build_messages(workspace, question: str, dataset_hint: str = "") -> list[dict]:
-    """The chat sent to the AI: instructions + datasets + notes, earlier turns, the question."""
-    system = _instructions() + "\nDatasets:\n" + describe_datasets(workspace)
+def build_messages(
+    workspace, question: str, datasets, send_samples=False, hidden=(), current_sql=""
+) -> list[dict]:
+    """The chat sent to the AI: instructions + datasets + notes, earlier turns, the question
+    (with the SQL on the screen now, so a change typed by hand is not lost)."""
+    system = (
+        INSTRUCTIONS.replace("CHARTS", ", ".join(charting.CHART_TYPES))
+        + "\nDatasets:\n"
+        + describe_tables(workspace, datasets, send_samples, hidden)
+    )
     notes = workspace.ai_notes.strip()
     if notes:
         system += "\n\nThe user's notes (their words for fields, and other hints):\n" + notes
@@ -278,14 +269,14 @@ def build_messages(workspace, question: str, dataset_hint: str = "") -> list[dic
         messages.append({"role": "user", "content": earlier_question})
         messages.append({"role": "assistant", "content": earlier_answer})
     text = question
-    if dataset_hint:
-        text += f'\n(The user suggests the dataset "{dataset_hint}".)'
+    if current_sql.strip():
+        text += f"\n(The SQL on the screen now is:\n{current_sql.strip()}\n)"
     messages.append({"role": "user", "content": text})
     return messages
 
 
 def remember(workspace, question: str, answer: dict) -> None:
-    """Keep a question and the AI's (checked) answer for follow-ups: the last few only."""
+    """Keep a question and the AI's answer for follow-ups: the last few only."""
     workspace.ai_history.append((question, json.dumps(answer, ensure_ascii=False)))
     del workspace.ai_history[:-MAX_HISTORY]
 
@@ -298,152 +289,46 @@ def parse_answer(text: str) -> dict:
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end < start:
         logger.info("AI answer without JSON: %s", text[:200])
-        raise AiError("The AI did not answer with query settings. Try asking again in other words.")
+        raise AiError("The AI did not answer with a query. Try asking again in other words.")
     try:
         answer = json.loads(text[start : end + 1])
     except json.JSONDecodeError as error:
         logger.info("AI answer with broken JSON: %s", text[:200])
         raise AiError("The AI's answer was not complete. Try again.") from error
     if not isinstance(answer, dict):
-        raise AiError("The AI did not answer with query settings. Try again.")
+        raise AiError("The AI did not answer with a query. Try again.")
     if answer.get("error"):
         raise AiError(f"The AI could not build this: {str(answer['error'])[:300]}")
     return answer
 
 
-def _key() -> str:
-    return secrets.token_hex(3)
-
-
-def _list(answer: dict, name: str) -> list:
-    value = answer.get(name) or []
-    if not isinstance(value, list):
-        raise AiError(f"The AI's answer has a bad “{name}” part. Try again.")
-    if len(value) > MAX_ITEMS:
-        raise AiError(f"The AI put more than {MAX_ITEMS} items in “{name}”. Ask for less.")
-    return [item for item in value if isinstance(item, dict)]
+class AiQuestion(AiError):
+    """The AI asks the user something before it writes the SQL."""
 
 
 def _text(value) -> str:
     return value if isinstance(value, str) else ("" if value is None else str(value))
 
 
-def _whole(value) -> bool:
-    """A JSON whole number (true / false are not numbers here)."""
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _find_dataset(workspace, name: str):
-    wanted = _text(name).strip().casefold()
-    for dataset in workspace.datasets.values():
-        if dataset.name.casefold() == wanted:
-            return dataset
-    names = ", ".join(f"“{d.name}”" for d in workspace.datasets.values())
-    raise AiError(
-        f"The AI picked a dataset “{_text(name)[:60]}” that isn't loaded (you have {names})."
-    )
-
-
-def _field(catalog: dict, name, dataset) -> str:
-    """The field's exact name. Spelling case may differ; an unknown field is refused."""
-    name = _text(name).strip()
-    if name in catalog:
-        return name
-    for known in catalog:
-        if known.casefold() == name.casefold():
-            return known
-    raise AiError(
-        f"The AI used a field “{name[:MAX_FIELD_NAME_LENGTH]}” that “{dataset.name}” doesn't have. "
-        "Use the field's own name, or add it to Notes for AI."
-    )
-
-
-def _group(item: dict, catalog: dict, dataset) -> GroupItem:
-    column = _field(catalog, item.get("field"), dataset)
-    if catalog[column].is_total:
-        raise AiError(f"“{column}” is a total, so it can only go in Values.")
-    part = _text(item.get("date_part"))
-    if catalog[column].kind_class != "date" or part not in DATE_PARTS:
-        part = ""
-    return GroupItem(_key(), column, part)
-
-
-def _value(item: dict, catalog: dict, dataset) -> ValueItem:
-    label = " ".join(_text(item.get("label")).split())[:MAX_FIELD_NAME_LENGTH]
-    agg = _text(item.get("agg")).strip().lower()
-    if _text(item.get("field")).strip() == "*" or agg == "rows":
-        return ValueItem(_key(), "*", "rows", label)
-    column = _field(catalog, item.get("field"), dataset)
-    info = catalog[column]
-    if info.is_total:
-        return ValueItem(_key(), column, "formula", label)
-    allowed = [key for key, _, _ in querying.aggregations_for(info)]
-    if agg not in allowed:
-        raise AiError(
-            f"The AI asked for “{agg[:20]}” of “{column}”, which doesn't work on "
-            f"{querying.KIND_WORDS.get(info.kind_class, info.kind_class)} field. Try asking again."
-        )
-    return ValueItem(_key(), column, agg, label)
-
-
-def _values_of(item: dict) -> list[str]:
-    values = item.get("values")
-    if values is None:
-        return []
-    if not isinstance(values, list):
-        values = [values]
-    return [_text(value) for value in values][: querying.MAX_TICK_VALUES]
-
-
-def _filter(item: dict, catalog: dict, dataset, values: list[ValueItem]) -> FilterItem:
-    op = _text(item.get("op")).strip().lower()
-    if item.get("value") is not None and item.get("field") is None:  # on a value's total
-        index = item.get("value")
-        if not _whole(index) or not 0 <= index < len(values):
-            raise AiError("The AI's answer filters a value that isn't in Values. Try again.")
-        if op not in {key for key, _ in FILTER_OPS["total"]}:
-            raise AiError(f"The AI used a filter “{op[:20]}” that totals don't have. Try again.")
-        return FilterItem(_key(), value_key=values[index].key, op=op, values=_values_of(item))
-    column = _field(catalog, item.get("field"), dataset)
-    kind = catalog[column].kind_class
-    if catalog[column].is_total or kind not in FILTER_OPS:
-        raise AiError(f"“{column}” can't be used as a filter.")
-    if op not in {key for key, _ in FILTER_OPS[kind]}:
-        raise AiError(
-            f"The AI used a filter “{op[:20]}” that doesn't work on “{column}”. Try again."
-        )
-    return FilterItem(
-        _key(), column=column, op=op, values=_values_of(item), any_of=item.get("any_of") is True
-    )
-
-
-def _sort(item: dict, groups: list, values: list) -> SortItem | None:
-    targets = groups if item.get("by") == "group" else values
-    index = item.get("index", 0)
-    if not _whole(index) or not 0 <= index < len(targets):
-        return None  # a sort on something not there: left off, the screen still works
-    return SortItem(_key(), targets[index].key, item.get("descending") is True)
-
-
-def to_draft(workspace, answer: dict, question: str) -> AiDraft:
-    """The AI's (parsed) answer → a QuerySpec for the screen. Raises AiError naming the problem."""
-    dataset = _find_dataset(workspace, answer.get("dataset"))
-    catalog = querying.field_catalog(dataset)
-    groups = [_group(item, catalog, dataset) for item in _list(answer, "group_by")]
-    across = None
-    if isinstance(answer.get("across"), dict):
-        across = _group(answer["across"], catalog, dataset)
-    values = [_value(item, catalog, dataset) for item in _list(answer, "values")]
-    filters = [_filter(item, catalog, dataset, values) for item in _list(answer, "filters")]
-    sorts = [s for item in _list(answer, "sort") if (s := _sort(item, groups, values))]
-    top_n = answer.get("top_n")
-    top_n = top_n if _whole(top_n) and 0 < top_n <= querying.row_cap() else None
-    if not groups and not values:
-        raise AiError("The AI's answer has nothing to show (no Group by and no Values). Try again.")
-    spec = QuerySpec(dataset.dataset_id, groups, values, filters, sorts, top_n, across)
+def to_draft(workspace, answer: dict, question: str, old_tables=None) -> AiDraft:
+    """The AI's (parsed) answer → an SQL draft for the screen. Raises AiQuestion when the AI
+    asks something, AiError when the SQL is missing or not safe (naming the problem)."""
+    asked = " ".join(_text(answer.get("question")).split())
+    if asked and not answer.get("sql"):
+        raise AiQuestion(f"The AI asks: {asked[:500]}")
+    sql = _text(answer.get("sql")).strip()
+    if not sql:
+        raise AiError("The AI's answer has no SQL. Try again in other words.")
+    try:
+        tables = sql_query.bind(workspace, sql, old_tables)
+    except sql_check.SqlRefused as error:
+        logger.info("AI SQL refused: %s", error)
+        raise AiError(f"The AI's SQL can't be used: {error}") from error
+    explanation = " ".join(_text(answer.get("explanation")).split())[:600]
     chart_type = _text(answer.get("chart"))
     chart_type = chart_type if chart_type in charting.CHART_TYPES else ""
-    return AiDraft(spec, chart_type, question, " ".join(_text(answer.get("note")).split())[:300])
+    name = " ".join(_text(answer.get("name")).split())[: querying.MAX_NAME_LENGTH]
+    return AiDraft(SqlSpec(sql, tables, explanation), chart_type, question, explanation, name)
 
 
 def keep_draft(workspace, draft: AiDraft) -> str:

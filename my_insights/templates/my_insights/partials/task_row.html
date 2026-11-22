@@ -1,0 +1,12 @@
+{% load humanize %}
+<tr class="{% if row.status == 'closed' %}text-base-content/60{% endif %}">
+  <td><a class="link link-hover font-medium" href="{% url 'my_insights:task_detail' row.id %}" title="Open this task: its rows, message and actions">{{ row.title }}</a></td>
+  <td><a class="link link-hover" href="{% url 'my_insights:rule_detail' row.rule_id %}" title="Open the rule">{{ row.rule }}</a></td>
+  <td>{{ row.assign_to|default:"—" }}</td>
+  <td>{% include "my_insights/partials/task_status.html" with status=row.status %}</td>
+  <td class="{% if row.status == 'overdue' %}font-medium text-error{% endif %}">{{ row.due|date:"d-m-Y"|default:"—" }}</td>
+  <td class="text-right tabular-nums">{{ row.open|intcomma }}</td>
+  <td class="text-right tabular-nums">{{ row.rows|intcomma }}</td>
+  <td class="text-right tabular-nums">{% if row.amount is not None %}{{ row.amount|floatformat:"2g" }}{% endif %}</td>
+  <td>{% if row.whose == "me" %}<span class="badge badge-primary badge-soft badge-sm" title="Assigned to you">me</span>{% endif %}</td>
+</tr>

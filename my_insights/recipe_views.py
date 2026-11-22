@@ -12,7 +12,7 @@ from django.views.decorators.csrf import csrf_exempt, csrf_protect
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django_datatable import formula_safe, rows_csv_response
 
-from . import conf, recipe_sources
+from . import conf, recipe_sources, rules
 from .exporting import attachment
 from .exporting import file_name as export_file_name
 from .recipe import (
@@ -189,8 +189,10 @@ def recipe_match(request):
         return _render_match(request, context)
     finally:
         recipe["applying"] = False
+    # Datasets fetched again by the recipe: their exception rules run (no AI).
+    flags = rules.run_after_load(request, workspace, list(workspace.datasets.values()))
     with workspace.lock:
-        workspace.done_notice = notice
+        workspace.done_notice = notice + [line["message"] for line in flags]
         if workspace.pending_recipe is recipe:
             workspace.pending_recipe = None
     if request.headers.get("HX-Request") == "true":

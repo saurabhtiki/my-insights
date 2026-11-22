@@ -1,0 +1,88 @@
+{% extends base_template %}
+{% block title %}{{ task.title }}{% endblock %}
+{% block content %}
+{% include "my_insights/partials/idle_script.html" %}
+<div class="space-y-6">
+  <div class="breadcrumbs text-sm">
+    <ul>
+      <li><a href="{% url 'my_insights:exceptions' %}" title="All rules">Exceptions &amp; Flags</a></li>
+      <li><a href="{% url 'my_insights:tasks' %}" title="All tasks">Tasks</a></li>
+      <li>#{{ task.pk }}</li>
+    </ul>
+  </div>
+
+  {% with heading=task.title subheading="Made from flagged rows of “"|add:task.rule.name|add:"”" %}{% include "my_insights/partials/top_bar.html" %}{% endwith %}
+
+  {% if done %}<div role="status" class="alert alert-soft alert-info">{{ done }}</div>{% endif %}
+
+  {% if status == "waiting" %}
+  <div role="alert" class="alert alert-soft alert-warning">
+    <span><b>Waiting for approval.</b> Its rows can't be marked done until someone approves the task.</span>
+    <form method="post" action="{% url 'my_insights:task_approve' task.pk %}">{% csrf_token %}<button class="btn btn-sm btn-warning" title="Allow work on this task. Your name and the time are recorded.">Approve</button></form>
+  </div>
+  {% endif %}
+
+  <div class="flex flex-wrap items-center gap-2 text-sm">
+    {% include "my_insights/partials/task_status.html" %}
+    <span class="text-base-content/70">
+      Rule <a class="link" href="{% url 'my_insights:rule_detail' task.rule_id %}">{{ task.rule.name }}</a>
+      · for <b>{{ task.assign_to|default:"no one yet" }}</b>
+      · due <span class="{% if status == 'overdue' %}font-medium text-error{% endif %}">{{ task.due_date|date:"d-m-Y"|default:"—" }}</span>
+      · made by {{ task.created_by|default:"anonymous" }} {{ task.created_at|date:"d-m-Y" }}
+      {% if task.approved_by %}· approved by {{ task.approved_by }} {{ task.approved_at|date:"d-m-Y H:i" }}{% endif %}
+      {% if task.closed_at %}· closed {{ task.closed_at|date:"d-m-Y" }}{% endif %}
+    </span>
+  </div>
+
+  <div class="stats stats-horizontal border border-base-300 bg-base-100">
+    <div class="stat py-3" title="Still to be handled"><div class="stat-title">Open</div><div class="stat-value text-2xl tabular-nums {% if counts.open %}text-warning{% endif %}">{{ counts.open }}</div></div>
+    <div class="stat py-3" title="Marked done by someone"><div class="stat-title">Done</div><div class="stat-value text-2xl tabular-nums">{{ counts.done }}</div></div>
+    <div class="stat py-3" title="Accepted with a reason"><div class="stat-title">Waived</div><div class="stat-value text-2xl tabular-nums">{{ counts.waived }}</div></div>
+    <div class="stat py-3" title="The data was fixed: the rule no longer flags it"><div class="stat-title">Cleared</div><div class="stat-value text-2xl tabular-nums">{{ counts.cleared }}</div></div>
+  </div>
+
+  <section aria-labelledby="items-heading" class="space-y-2">
+    <h2 id="items-heading" class="text-lg font-semibold">Rows</h2>
+    <form id="items-form" method="post" action="{% url 'my_insights:task_items' task.pk %}" class="flex flex-wrap items-end gap-2">
+      {% csrf_token %}
+      <button name="do" value="done" class="btn btn-sm btn-primary" {% if status == "waiting" %}disabled{% endif %}
+              title="{% if status == 'waiting' %}Approve the task first{% else %}The ticked open rows are handled{% endif %}">✓ Mark done</button>
+      <label class="block">
+        <span class="label text-sm">or waive the ticked rows because…</span>
+        <input name="reason" maxlength="1000" class="input input-sm w-72" placeholder="e.g. Agreed discount for this customer" title="Required to waive. The rows are waived on the rule too, also after a reload.">
+      </label>
+      <button name="do" value="waive" class="btn btn-sm" title="Accept the ticked open rows with the reason">Waive</button>
+    </form>
+    {% include "my_insights/partials/task_items.html" %}
+  </section>
+
+  <div class="grid gap-4 lg:grid-cols-2">
+    <details class="collapse collapse-arrow border border-base-300 bg-base-100" {% if message %}open{% endif %}>
+      <summary class="collapse-title text-sm font-medium" title="The playbook's template with this task's values filled in">Message</summary>
+      <div class="collapse-content space-y-2" x-data="{ copied: false }">
+        {% if message %}
+        <pre x-ref="message" class="max-h-96 overflow-auto whitespace-pre-wrap rounded-box bg-base-200 p-3 text-sm">{{ message }}</pre>
+        <button type="button" class="btn btn-sm" @click="navigator.clipboard.writeText($refs.message.innerText); copied = true; setTimeout(() => copied = false, 2000)"
+                title="Copy the message, e.g. into an email"><span x-text="copied ? '✓ Copied' : 'Copy'">Copy</span></button>
+        {% else %}
+        <p class="text-sm text-base-content/70">This task has no message template. Add one to the rule's playbook step, e.g. “Dear {group}, {count} invoices totalling {total} need a check: {rows}”.</p>
+        {% endif %}
+      </div>
+    </details>
+    <details class="collapse collapse-arrow border border-base-300 bg-base-100">
+      <summary class="collapse-title text-sm font-medium" title="Rename it, or change who it's for and when it's due">Change task</summary>
+      <div class="collapse-content">
+        <form method="post" action="{% url 'my_insights:task_update' task.pk %}" class="grid gap-2 sm:grid-cols-3">
+          {% csrf_token %}
+          <label class="block text-xs sm:col-span-3">Title<input name="title" value="{{ task.title }}" maxlength="300" class="input input-sm w-full" required></label>
+          <label class="block text-xs">Assign to<input name="assign_to" value="{{ task.assign_to }}" maxlength="150" list="assignee-names" class="input input-sm w-full"></label>
+          <label class="block text-xs">Due<input type="date" name="due" value="{{ task.due_date|date:'Y-m-d' }}" class="input input-sm w-full"></label>
+          <button class="btn btn-sm self-end" title="Save these changes">Save</button>
+          <datalist id="assignee-names">{% for name in assignees %}<option value="{{ name }}"></option>{% endfor %}</datalist>
+        </form>
+      </div>
+    </details>
+  </div>
+  {% include "my_insights/partials/idle_watch.html" %}
+</div>
+{% endblock %}

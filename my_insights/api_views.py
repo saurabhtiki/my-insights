@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from django.shortcuts import render
 from django.views.decorators.http import require_POST
 
+from . import rules
 from .api_import import ApiFailed, fetch_json, safe_url
 from .json_loading import load_parsed, parse_json, refresh_parsed
 from .loading import UploadRejected
@@ -98,7 +99,8 @@ def api_import(request):
         "file": safe_url(source.url),
         "message": f"Loaded as {names_and_rows(datasets)}.{found}",
     }
-    return panel_response(request, workspace, [result], expired)
+    flags = rules.run_after_load(request, workspace, datasets)
+    return panel_response(request, workspace, [result, *flags], expired)
 
 
 def names_and_rows(datasets) -> str:
@@ -139,4 +141,5 @@ def dataset_refresh(request, dataset_id: int):
         }
     ]
     results += [{"ok": False, "warn": True, "title": "Note", "message": note} for note in notes]
+    results += rules.run_after_load(request, workspace, refreshed)
     return panel_response(request, workspace, results, expired)

@@ -1,0 +1,25 @@
+{% extends base_template %}
+{% block title %}Tasks{% endblock %}
+{% block content %}
+{% include "my_insights/partials/idle_script.html" %}
+<div class="space-y-6">
+  {% with heading="Exceptions & Flags" subheading="Tasks made from flagged rows by each rule's playbook, or by hand. Nothing is sent anywhere: copy the message or download the rows." %}
+    {% include "my_insights/partials/top_bar.html" %}
+  {% endwith %}
+  {% include "my_insights/partials/exceptions_tabs.html" %}
+
+  {% if done %}<div role="status" class="alert alert-soft alert-info">{{ done }}</div>{% endif %}
+
+  <section class="card card-border bg-base-100" aria-labelledby="tasks-heading">
+    <div class="card-body gap-3 p-4">
+      <h2 id="tasks-heading" class="card-title text-base">Tasks</h2>
+      {% if has_tasks %}
+      {% include "my_insights/partials/tasks_table.html" %}
+      {% else %}
+      <p class="text-sm text-base-content/70">No tasks yet. Open a rule and set up its <b>Playbook</b> (e.g. “one follow-up task per customer for the Collections team”), or tick flagged rows and press <b>Make task</b>.</p>
+      {% endif %}
+    </div>
+  </section>
+  {% include "my_insights/partials/idle_watch.html" %}
+</div>
+{% endblock %}

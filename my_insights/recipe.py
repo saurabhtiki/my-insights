@@ -20,8 +20,25 @@ import types
 import typing
 from datetime import date
 
-from . import charting, conf, linking, query_dataset, querying, recipe_sources
-from .dashboard import HEIGHTS, TILE_COLORS, TONES, WIDTHS, query_tiles, tile_source
+from . import (
+    charting,
+    conf,
+    linking,
+    query_dataset,
+    querying,
+    recipe_sources,
+    sql_check,
+    sql_query,
+)
+from .dashboard import (
+    HEIGHTS,
+    TILE_COLORS,
+    TONES,
+    WIDTHS,
+    query_tiles,
+    source_datasets,
+    tile_source,
+)
 from .formula import FormulaError, compile_formula
 from .recipe_sources import FETCH, FetchFailed
 from .workspace import (
@@ -31,12 +48,15 @@ from .workspace import (
     QuerySpec,
     SavedChart,
     SavedQuery,
+    SqlSpec,
     Workspace,
+    is_sql,
+    spec_dataset_ids,
 )
 
 logger = logging.getLogger(__name__)
 
-VERSION = 1
+VERSION = 2  # 2: SQL queries (phase 11c)
 MARKER = "my_insights_recipe"
 NAME_LENGTH = 100
 TILE_KINDS = {"chart", "table", "kpi", "note"}
@@ -183,7 +203,11 @@ def _needed_columns(workspace: Workspace, ordered: list) -> dict[int, set[str]]:
     specs = [q.spec for q in workspace.queries.values()]
     specs += [c.own_query for c in workspace.charts.values() if c.own_query is not None]
     for spec in specs:
-        add(spec.dataset_id, query_fields(spec))
+        if is_sql(spec):
+            for dataset_id, names in sql_query.fields_used(workspace, spec).items():
+                add(dataset_id, names)
+        else:
+            add(spec.dataset_id, query_fields(spec))
     for dashboard in workspace.dashboards.values():
         wanted = {f.column for f in dashboard.filters if f.column}
         for dataset in _dashboard_datasets(workspace, dashboard):
@@ -216,16 +240,17 @@ def _dashboard_datasets(workspace, dashboard) -> list:
     """The datasets the dashboard's tiles (and notes' live values) ask about."""
     found = {}
     for part in [part for tile in dashboard.tiles for part in query_tiles(tile)]:
-        dataset = tile_source(workspace, part).dataset
-        if dataset is not None:
+        for dataset in source_datasets(workspace, tile_source(workspace, part)):
             found[dataset.dataset_id] = dataset
     return list(found.values())
 
 
 def _required_sources(workspace: Workspace) -> set[int]:
     """Datasets something in the setup is built on (directly or through others)."""
-    roots = {q.spec.dataset_id for q in workspace.queries.values()}
-    roots |= {c.own_query.dataset_id for c in workspace.charts.values() if c.own_query}
+    roots = {i for q in workspace.queries.values() for i in spec_dataset_ids(q.spec)}
+    roots |= {
+        i for c in workspace.charts.values() if c.own_query for i in spec_dataset_ids(c.own_query)
+    }
     roots |= {d.dataset_id for d in workspace.datasets.values() if d.calculated}
     roots |= {d.dataset_id for d in workspace.datasets.values() if d.link or d.query_id}
     required, waiting = set(), list(roots)
@@ -355,9 +380,9 @@ def _check(data: dict) -> dict:
         query = SavedQuery(
             _int(entry.get("id"), f"{where}.id"),
             _text(entry.get("name"), f"{where}.name"),
-            _clean_query(_build(QuerySpec, entry.get("spec"), f"{where}.spec"), where),
+            _clean_query(_build(QuerySpec | SqlSpec, entry.get("spec"), f"{where}.spec"), where),
         )
-        if query.spec.dataset_id not in ids:
+        if not set(spec_dataset_ids(query.spec)) <= ids:
             raise _Bad(f"{where} asks about a dataset that is not in the recipe.")
         queries[query.query_id] = query
     for checked in datasets:
@@ -375,7 +400,7 @@ def _check(data: dict) -> dict:
             raise _Bad(f"{where} must follow one saved query or have its own.")
         if chart.query_id is not None and chart.query_id not in queries:
             raise _Bad(f"{where} follows a query that is not in the recipe.")
-        if chart.own_query is not None and chart.own_query.dataset_id not in ids:
+        if chart.own_query is not None and not set(spec_dataset_ids(chart.own_query)) <= ids:
             raise _Bad(f"{where} asks about a dataset that is not in the recipe.")
         charts[chart.chart_id] = chart
 
@@ -426,8 +451,14 @@ def _clean_filter(item, where: str) -> None:
     item.op = item.op if item.op in FILTER_OPS else ""
 
 
-def _clean_query(spec: QuerySpec, where: str) -> QuerySpec:
-    """Keys must look like the screens' own (g1, v2…); unknown choices go back to defaults."""
+def _clean_query(spec, where: str):
+    """Keys must look like the screens' own (g1, v2…); unknown choices go back to defaults.
+    An SQL query: its SQL is checked when the recipe is applied (on the matched data)."""
+    if is_sql(spec):
+        if not spec.sql.strip() or len(spec.sql) > sql_check.MAX_SQL or not spec.tables:
+            raise _Bad(f"{where} has no usable SQL.")
+        spec.filters, spec.explanation = [], spec.explanation[:600]
+        return spec
     for group in [*spec.groups, *([spec.across] if spec.across else [])]:
         _key(group.key, where)
         group.date_part = group.date_part if group.date_part in querying.DATE_PARTS else ""
@@ -486,6 +517,17 @@ def _dict(value, where: str) -> dict:
     return value
 
 
+def _required(kind) -> set[str]:
+    """A dataclass's fields that have no default (how a union picks its type)."""
+    if not dataclasses.is_dataclass(kind):
+        return set()
+    return {
+        item.name
+        for item in dataclasses.fields(kind)
+        if item.default is dataclasses.MISSING and item.default_factory is dataclasses.MISSING
+    }
+
+
 def _build(kind, value, where: str):
     """A JSON value → the type `kind` (a dataclass, list[…], dict[str, …], X | None…),
     checking every field. Unknown keys are ignored; missing ones take their default."""
@@ -493,7 +535,11 @@ def _build(kind, value, where: str):
     if origin in (typing.Union, types.UnionType):
         if value is None and type(None) in args:
             return None
-        return _build(next(a for a in args if a is not type(None)), value, where)
+        options = [a for a in args if a is not type(None)]
+        if isinstance(value, dict) and len(options) > 1:  # e.g. a builder or an SQL query
+            fitting = [a for a in options if _required(a) <= value.keys()]
+            options = fitting or options
+        return _build(options[0], value, where)
     if origin is list:
         return [
             _build(args[0], item, f"{where}[{at}]") for at, item in enumerate(_list(value, where))
@@ -883,7 +929,9 @@ def _moved_columns(entry: dict, link: LinkSpec, made, workspace, renames: dict) 
     return moved
 
 
-def _renamed_spec(spec: QuerySpec, renames: dict) -> QuerySpec:
+def _renamed_spec(spec, renames: dict):
+    """Builder fields renamed where a combined dataset's column got another name (SQL is
+    left as written: its check on apply names any column that moved)."""
     moved = renames.get(spec.dataset_id, {})
     spec = _copy(spec)
     for item in querying.spec_items(spec):
@@ -916,11 +964,16 @@ def _copy(item):
     return copy.deepcopy(item)
 
 
-def _with_dataset(spec: QuerySpec, dataset_ids: dict) -> QuerySpec:
+def _with_dataset(spec, dataset_ids: dict):
+    """The spec pointed at the matched datasets. An SQL query keeps the names it wrote
+    (e.g. "Sales"), now meaning the matched dataset, whatever that one is called."""
     spec = _copy(spec)
-    if spec.dataset_id not in dataset_ids:
+    if any(i not in dataset_ids for i in spec_dataset_ids(spec)):
         _refuse("The recipe asks about a dataset that was not matched. Pick one for it.")
-    spec.dataset_id = dataset_ids[spec.dataset_id]
+    if is_sql(spec):
+        spec.tables = {name: dataset_ids[i] for name, i in spec.tables.items()}
+    else:
+        spec.dataset_id = dataset_ids[spec.dataset_id]
     return spec
 
 
@@ -950,7 +1003,7 @@ def _check_built(workspace: Workspace, built: _Built) -> None:
     ]
     for name, spec in specs:
         dataset = workspace.datasets[spec.dataset_id]
-        plan = querying.plan_query(_copy(spec), dataset)
+        plan = sql_query.plan_any(workspace, _copy(spec), dataset)
         problems += [f"“{name}”: {problem}" for problem in plan.problems]
     if problems:
         _refuse("The recipe does not fit this data, so nothing was changed. " + " ".join(problems))

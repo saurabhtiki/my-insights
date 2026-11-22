@@ -1,0 +1,4 @@
+<div role="tablist" class="tabs tabs-border" aria-label="Exceptions and tasks">
+  <a role="tab" href="{% url 'my_insights:exceptions' %}" class="tab {% if sub == 'rules' %}tab-active{% endif %}" title="The checks that flag odd rows, their row keys and history">Rules</a>
+  <a role="tab" href="{% url 'my_insights:tasks' %}" class="tab gap-2 {% if sub == 'tasks' %}tab-active{% endif %}" title="Work made from flagged rows by each rule's playbook, or by hand">Tasks{% if open_tasks %} <span class="badge badge-sm badge-primary" title="Open tasks">{{ open_tasks }}</span>{% endif %}</a>
+</div>

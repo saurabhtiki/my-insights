@@ -18,8 +18,7 @@ from django.utils.html import format_html
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django_datatable import CHOICE, DATE, NUMBER, TEXT, YES_NO, Column, RowsTable, table_response
 
-from . import chart_views, charting, query_dataset, querying
-from .ai_assist import MAX_QUESTION
+from . import chart_views, charting, query_dataset, querying, sql_query
 from .formula import AGGREGATES, FORMULA_KIND, FUNCTIONS
 from .query_dataset import QueryDatasetFailed
 from .querying import (
@@ -40,6 +39,7 @@ from .workspace import (
     SortItem,
     ValueItem,
     current_workspace,
+    is_sql,
 )
 
 logger = logging.getLogger(__name__)
@@ -97,6 +97,8 @@ def _number(value, default: int = 0) -> int:
 def query(request):
     if request.method == "GET" and request.GET.get("draft"):  # a click inside the result table
         return query_table(request, request.GET["draft"])
+    if request.method == "GET" and _opens_sql(request):  # SQL queries have their own screen
+        return redirect(reverse("my_insights:query_sql") + "?" + request.GET.urlencode())
     workspace, expired = current_workspace(request)
     is_htmx = request.headers.get("HX-Request") == "true"
     if workspace is None or not workspace.datasets:
@@ -114,7 +116,6 @@ def query(request):
         chart_problem = ""
         notice = ""
         params = request.POST if request.method == "POST" else request.GET
-        ai_draft = None  # an AI answer opened here (?ai=<key>), shown with a follow-up box
         tab = "chart" if params.get("tab") == "chart" else "table"
         chart_id = _number(params.get("chart_id") or params.get("chart")) or None
         chart_name = " ".join(params.get("chart_name", "").split())
@@ -145,11 +146,6 @@ def query(request):
         else:
             spec, name, query_id = _start_spec(request.GET, workspace)
             chart = None
-            ai_draft = workspace.ai_drafts.get(request.GET.get("ai", ""))
-            if ai_draft is not None and ai_draft.spec.dataset_id in workspace.datasets:
-                spec, name, query_id = copy.deepcopy(ai_draft.spec), "", None
-            else:
-                ai_draft = None
             opened = workspace.charts.get(chart_id) if chart_id else None
             if opened is not None and workspace.chart_query(opened) is not None:
                 chart_spec = workspace.chart_query(opened)
@@ -193,8 +189,6 @@ def query(request):
             chart_rows = result.long_rows if result is not None else []
         if chart is None:  # the Chart tab not used yet: pick fields from the query
             chart = charting.default_chart(chart_spec, chart_plan)
-            if ai_draft is not None and ai_draft.chart_type:
-                chart.chart_type = ai_draft.chart_type
         built = None
         if result is not None and (tab == "chart" or action == "save_chart"):
             built = charting.build_chart(chart, chart_spec, chart_plan, chart_rows)
@@ -299,9 +293,7 @@ def query(request):
             tab=tab,
             # Until a chart setting is changed (or the chart saved), it keeps following the
             # query: e.g. a 2nd Group by field becomes the colours.
-            chart_touched=request.POST.get("chart_touched") == "1"
-            or chart_id in workspace.charts
-            or bool(ai_draft and ai_draft.chart_type),  # keep the AI's chart type
+            chart_touched=request.POST.get("chart_touched") == "1" or chart_id in workspace.charts,
             chart_problem=chart_problem,
             suggested_chart=suggested_chart,
             draft_id=draft_id,
@@ -314,12 +306,24 @@ def query(request):
             problem_notice=_take_notice(workspace),
             dirty=dirty,
             formula=formula,
-            ai_draft=ai_draft,
-            max_question=MAX_QUESTION,
         )
     if is_htmx:
         return render(request, "my_insights/partials/query_screen.html", context)
     return render(request, "my_insights/query.html", context)
+
+
+def _opens_sql(request) -> bool:
+    """Does this address open an SQL query, an SQL chart or an AI draft (always SQL)?"""
+    if request.GET.get("ai") or request.GET.get("sql"):
+        return True
+    workspace, _ = current_workspace(request)
+    if workspace is None:
+        return False
+    with workspace.lock:
+        saved = workspace.queries.get(_number(request.GET.get("open")))
+        chart = workspace.charts.get(_number(request.GET.get("chart")))
+        spec = saved.spec if saved else workspace.chart_query(chart) if chart else None
+        return is_sql(spec)
 
 
 def _take_notice(workspace) -> str:
@@ -759,11 +763,13 @@ def query_table(request, draft_id: str):
             columns, rows = cache[2], cache[3]
         else:
             dataset = workspace.datasets[spec.dataset_id]
-            plan = querying.plan_query(copy.deepcopy(spec), dataset)
+            plan = sql_query.plan_any(workspace, copy.deepcopy(spec), dataset)
             if not plan.ok:
                 return HttpResponse(expired)
             try:
-                result = querying.run_query(workspace.connection, plan, spec.top_n)
+                result = querying.run_query(
+                    workspace.connection, plan, getattr(spec, "top_n", None)
+                )
             except QueryFailed as error:
                 return HttpResponse(format_html('<p class="text-sm text-error">{}</p>', error))
             columns, rows = result.columns, table_rows(result)

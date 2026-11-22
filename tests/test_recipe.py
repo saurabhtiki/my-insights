@@ -132,7 +132,7 @@ def test_recipe_holds_the_setup_but_no_data(setup):
     for data in ("Apple", "Ball", "secret-key", "samples"):
         assert data not in text
     recipe = json.loads(text)
-    assert recipe["my_insights_recipe"] == 1 and recipe["name"] == "Monthly"
+    assert recipe["my_insights_recipe"] == 2 and recipe["name"] == "Monthly"
     kinds = [(d["name"], d["kind"]) for d in recipe["datasets"]]
     assert kinds == [
         ("sales", "source"),

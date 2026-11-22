@@ -1,0 +1,142 @@
+{% load humanize %}
+{% comment %}
+The SQL query screen: left = save bar, SQL box, AI follow-up and chart settings; right =
+notes, problems and the result (table or chart). The SQL box runs only on Run (or Ctrl+Enter);
+chart settings redraw on change.
+{% endcomment %}
+<div id="query-screen" class="grid items-start gap-4 lg:grid-cols-[minmax(22rem,30rem)_minmax(0,1fr)]" x-data="sqlScreen()">
+<div class="space-y-3">
+<form id="query-form" method="post" action="{% url 'my_insights:query_sql' %}"
+      hx-post="{% url 'my_insights:query_sql' %}"
+      hx-trigger="change[target.name != 'sql' && target.name != 'name' && target.name != 'chart_name'], submit"
+      hx-target="#query-screen" hx-swap="outerHTML" hx-sync="this:replace" hx-indicator="#query-busy"
+      aria-label="SQL query" class="space-y-3">
+  {% csrf_token %}
+  <input type="hidden" name="draft" value="{{ draft_id }}">
+  <input type="hidden" name="dirty" value="{{ dirty|yesno:'1,0' }}">
+  <input type="hidden" name="tab" value="{{ tab }}">
+  <input type="hidden" name="tables" value="{{ tables_json }}">
+  <input type="hidden" name="explanation" value="{{ spec.explanation }}">
+  <input type="hidden" name="explained_sql" value="{% if spec.explanation %}{{ spec.sql }}{% endif %}">
+  {% if query_id %}<input type="hidden" name="query_id" value="{{ query_id }}">{% endif %}
+
+  {# ---------- save bar ---------- #}
+  <section class="card card-border bg-base-100">
+    <div class="card-body gap-2 p-3">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="card-title text-sm">Query <span class="badge badge-neutral badge-sm" title="This query is written in SQL">SQL</span></h2>
+        <span class="flex items-center gap-2">
+          <span id="query-busy" class="loading loading-spinner loading-xs htmx-indicator" aria-label="Working"></span>
+          {% if dirty %}<span class="badge badge-warning badge-soft badge-sm" title="Changes are not saved yet">Not saved</span>{% endif %}
+        </span>
+      </div>
+      <input name="name" value="{{ name }}" placeholder="{{ suggested_name }}" maxlength="100" aria-label="Query name"
+             class="input input-sm w-full {% if name_problem %}input-error{% endif %}" title="Query name. Leave empty to use the suggested name">
+      {% if name_problem %}<p class="text-xs text-error">{{ name_problem }}</p>{% endif %}
+      <button type="submit" name="action" value="save" class="btn btn-primary btn-sm"
+              title="{% if saved %}Save the changes to this query{% else %}Keep this query so you can open it again, chart it and put it on a dashboard{% endif %}">
+        {% if saved %}Save changes{% else %}Save query{% endif %}
+      </button>
+      {% if saved %}
+      {% for made in query_datasets %}
+      <a href="{% url 'my_insights:query' %}?dataset={{ made.dataset_id }}" class="btn btn-ghost btn-xs justify-start"
+         title="This query's answer is kept as the dataset “{{ made.name }}” (updated each time you save the query). Click to ask a new question about it.">⇢ New query on “{{ made.name }}”</a>
+      {% empty %}
+      <button type="button" class="btn btn-ghost btn-xs justify-start" hx-post="{% url 'my_insights:query_as_dataset' saved.query_id %}" hx-swap="none"
+              title="Keep this query's saved answer as a new dataset, then ask another question about it. It is updated each time you save the query.">⇢ Use the answer as a dataset</button>
+      {% endfor %}
+      {% endif %}
+    </div>
+  </section>
+
+  {# ---------- the SQL ---------- #}
+  <section class="card card-border bg-base-100">
+    <div class="card-body gap-2 p-3">
+      <label for="sql-box" class="card-title text-sm">SQL</label>
+      <textarea id="sql-box" name="sql" rows="10" spellcheck="false" maxlength="20000"
+                class="textarea textarea-sm w-full font-mono text-xs leading-relaxed"
+                title="One SELECT reading your datasets by name, e.g. SELECT &quot;Branch&quot;, SUM(&quot;Amount&quot;) FROM &quot;Sales&quot; GROUP BY 1. Ctrl+Enter runs it."
+                @keydown.ctrl.enter.prevent="$el.form.requestSubmit()">{{ spec.sql }}</textarea>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="submit" name="action" value="run" class="btn btn-sm btn-secondary"
+                title="Check the SQL and show its answer (Ctrl+Enter). Stops after {{ run_seconds }} seconds.">▶ Run</button>
+        <span class="text-xs text-base-content/60">Datasets:
+          {% for item in datasets %}<code class="rounded bg-base-200 px-1" title="Use it in the SQL as &quot;{{ item.name }}&quot;">{{ item.name }}</code>{% if not forloop.last %}, {% endif %}{% endfor %}
+        </span>
+      </div>
+    </div>
+  </section>
+
+  {% include "my_insights/partials/chart_panel.html" %}
+</form>
+
+{% if ai_on %}{% include "my_insights/partials/ai_sql_followup.html" %}{% endif %}
+</div>
+
+{# ---------- right side ---------- #}
+<div class="min-w-0 space-y-4">
+{% if notice %}<div role="status" class="alert alert-soft alert-success"><span>{{ notice }}</span></div>{% endif %}
+{% if problem_notice %}<div role="alert" class="alert alert-soft alert-warning"><span>{{ problem_notice }}</span></div>{% endif %}
+{% if ai_draft %}
+<div role="status" class="alert alert-soft alert-info items-start">
+  <span aria-hidden="true">✨</span>
+  <p class="text-sm"><b>Written by AI</b> from “{{ ai_draft.question }}”. Check the answer, then Save.</p>
+</div>
+{% endif %}
+{% if spec.explanation %}
+<div class="rounded-box bg-base-200 p-3 text-sm" title="The AI's explanation of this SQL. It goes away when you change the SQL by hand.">
+  <span class="font-medium">What it does:</span> {{ spec.explanation }}
+</div>
+{% endif %}
+{% if problems %}
+<div role="alert" class="alert alert-soft alert-error items-start">
+  <ul class="list-disc space-y-1 pl-4">{% for problem in problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% if notes %}
+<div role="status" class="alert alert-soft alert-info items-start">
+  <ul class="list-disc space-y-1 pl-4">{% for note in notes %}<li>{{ note }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<div role="tablist" class="tabs tabs-box w-fit" aria-label="Show the result as">
+  <button type="button" role="tab" class="tab {% if tab == 'table' %}tab-active{% endif %}" aria-selected="{% if tab == 'table' %}true{% else %}false{% endif %}"
+          title="See the answer as rows and columns" @click="showTab('table')">▤ Table</button>
+  <button type="button" role="tab" class="tab {% if tab == 'chart' %}tab-active{% endif %}" aria-selected="{% if tab == 'chart' %}true{% else %}false{% endif %}"
+          title="Draw the answer as a chart: text and date columns go along the bottom, number columns become bars or lines" @click="showTab('chart')">📊 Chart</button>
+</div>
+
+{% if tab == "chart" %}
+{% if chart_siblings %}
+<nav aria-label="Saved charts" class="flex flex-wrap gap-1">
+  {% for item in chart_siblings %}
+  <a href="?chart={{ item.chart_id }}" class="btn btn-sm {% if item.chart_id == chart_id %}btn-primary{% else %}btn-ghost border-base-300{% endif %} max-w-56"
+     title="{% if item.chart_id == chart_id %}The chart you are editing{% else %}Open the chart “{{ item.name }}”{% endif %}"
+     {% if item.chart_id == chart_id %}aria-current="page"{% endif %}><span class="truncate">{{ item.name }}</span></a>
+  {% endfor %}
+  <a href="{{ new_chart_url }}" class="btn btn-sm btn-ghost border-dashed border-base-300" title="Start another chart on this query">+ New chart</a>
+</nav>
+{% endif %}
+{% include "my_insights/partials/chart_view.html" %}
+{% elif table %}
+<section class="card card-border bg-base-100">
+  <div class="card-body gap-3 p-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="card-title text-base">Result <span class="badge badge-ghost tabular-nums" title="Rows in the answer">{{ row_count|intcomma }} row{{ row_count|pluralize }}</span></h2>
+      {% if result.truncated %}<span class="badge badge-warning badge-soft" title="Add a WHERE or LIMIT to see everything">Showing the first {{ row_cap|intcomma }} rows</span>{% endif %}
+      <div class="flex flex-wrap items-center gap-2">
+      {% if saved and not dirty %}{% include "my_insights/partials/add_to_dashboard.html" with kind="table" item_id=saved.query_id %}
+      {% else %}<span title="{% if saved %}Click “Save changes” first, then add this query's table to a dashboard{% else %}Click “Save query” first, then add its table to a dashboard{% endif %}">
+        <button type="button" class="btn btn-sm" disabled aria-label="Add to dashboard (save the query first)">▦ Add to dashboard ▾</button></span>{% endif %}
+      {% url 'my_insights:query_export' draft_id 'csv' as csv_base %}{% url 'my_insights:query_export' draft_id 'xlsx' as xlsx_base %}
+      {% with export_name=name|default:suggested_name|urlencode %}
+      {% include "my_insights/partials/export_menu.html" with csv_url=csv_base|add:"?name="|add:export_name xlsx_url=xlsx_base|add:"?name="|add:export_name %}
+      {% endwith %}
+      </div>
+    </div>
+    {% include "my_insights/partials/query_result.html" %}
+  </div>
+</section>
+{% endif %}
+</div>
+</div>

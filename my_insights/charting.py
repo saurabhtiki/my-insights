@@ -146,6 +146,8 @@ def broken_reason(chart: ChartSpec, query: QuerySpec | None) -> str:
     """Why a saved chart can't draw as saved (for the home list), or ""."""
     if query is None:
         return "Its query was removed."
+    if not isinstance(query, QuerySpec):  # SQL: only running it can tell
+        return ""
     group_keys = {item.key for item in query.groups}
     for key, role in ((chart.x, "X-axis"), (chart.series, "colour")):
         if key and key not in group_keys:

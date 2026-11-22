@@ -1,0 +1,112 @@
+{% extends base_template %}
+{% load humanize %}
+{% block title %}{{ rule.name }}{% endblock %}
+{% block content %}
+{% include "my_insights/partials/idle_script.html" %}
+<div class="space-y-6">
+  <div class="breadcrumbs text-sm">
+    <ul>
+      <li><a href="{% url 'my_insights:exceptions' %}" title="Back to all rules">Exceptions &amp; Flags</a></li>
+      <li>{{ rule.name }}</li>
+    </ul>
+  </div>
+
+  {% with heading=rule.name subheading=rule.explanation %}{% include "my_insights/partials/top_bar.html" %}{% endwith %}
+
+  {% if done %}<div role="status" class="alert alert-soft alert-info">{{ done }}</div>{% endif %}
+  {% if rule.last_status == "failed" or rule.last_status == "needs_attention" %}
+  <div role="alert" class="alert alert-soft {% if rule.last_status == 'failed' %}alert-error{% else %}alert-warning{% endif %}">
+    <span><b>{{ rule.get_last_status_display }}:</b> {{ rule.last_message }} Its flagged rows below are from an earlier run.</span>
+  </div>
+  {% endif %}
+
+  <div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+    <div class="flex flex-wrap items-center gap-2 text-sm">
+      {% include "my_insights/partials/severity_badge.html" with severity=rule.severity %}
+      {% include "my_insights/partials/rule_status.html" %}
+      {% if not rule.active %}<span class="badge badge-ghost badge-sm" title="Turned off: it doesn't run">off</span>{% endif %}
+      <span class="text-base-content/70">{% if rule.scope %}{{ rule.scope }} · {% endif %}{{ rule.datasets|join:", " }} · version {{ rule.version }} · by {{ rule.created_by|default:"anonymous" }}</span>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      {% if loaded %}
+      <a href="{% url 'my_insights:rule_edit' rule.pk %}" class="btn btn-sm btn-primary" title="Refine it with the AI or change a setting; saving makes a new version">Edit</a>
+      <form method="post" action="{% url 'my_insights:rule_run' rule.pk %}">{% csrf_token %}<button class="btn btn-sm" title="Run it now on the loaded data (no AI)">▶ Run now</button></form>
+      {% else %}
+      <span class="badge badge-ghost" title="Load a dataset with this name to run or edit the rule">{{ rule.datasets|join:", " }} not loaded</span>
+      {% endif %}
+      <form method="post" action="{% url 'my_insights:rule_toggle' rule.pk %}">{% csrf_token %}<button class="btn btn-sm" title="{% if rule.active %}Stop it running on load{% else %}Run it again on load{% endif %}">{% if rule.active %}Turn off{% else %}Turn on{% endif %}</button></form>
+      <form method="post" action="{% url 'my_insights:rule_delete' rule.pk %}" onsubmit="return confirm('Delete “{{ rule.name|escapejs }}”, its {{ counts.open|add:counts.waived|add:counts.cleared }} flagged rows and {{ task_count }} tasks, for everyone? This cannot be undone.')">
+        {% csrf_token %}<button class="btn btn-sm btn-ghost text-error" title="Delete the rule and its flagged rows">Delete</button>
+      </form>
+    </div>
+  </div>
+
+  {% if no_key %}{% include "my_insights/partials/no_key_warning.html" with dataset_name=rule.main_dataset %}{% endif %}
+
+  <div class="stats stats-horizontal border border-base-300 bg-base-100">
+    <div class="stat py-3"><div class="stat-title">Open</div><div class="stat-value text-2xl tabular-nums {% if counts.open %}text-warning{% endif %}">{{ counts.open|intcomma }}</div></div>
+    <div class="stat py-3" title="Accepted with a reason"><div class="stat-title">Waived</div><div class="stat-value text-2xl tabular-nums">{{ counts.waived|intcomma }}</div></div>
+    <div class="stat py-3" title="Flagged before, fine in the latest run"><div class="stat-title">Cleared</div><div class="stat-value text-2xl tabular-nums">{{ counts.cleared|intcomma }}</div></div>
+  </div>
+
+  <section aria-labelledby="flags-heading" class="space-y-2">
+    <h2 id="flags-heading" class="text-lg font-semibold">Flagged rows</h2>
+    <form id="waive-form" method="post" action="{% url 'my_insights:rule_waive' rule.pk %}" class="flex flex-wrap items-end gap-2">
+      {% csrf_token %}
+      <label class="form-control">
+        <span class="label text-sm">Waive the ticked rows because…</span>
+        <input name="reason" maxlength="1000" class="input input-sm w-80" placeholder="e.g. Agreed discount for this customer" title="Required. Kept with the rows and in the history.">
+      </label>
+      <button class="btn btn-sm" title="Accept the ticked open rows: they stay waived, also after a reload">Waive</button>
+      <details class="dropdown">
+        <summary class="btn btn-sm" title="Make a task by hand from the ticked rows">＋ Make task</summary>
+        <div class="dropdown-content z-10 mt-1 w-80 space-y-2 rounded-box border border-base-300 bg-base-100 p-3 shadow">
+          <label class="block text-xs">Title<input name="title" maxlength="300" class="input input-sm w-full" placeholder="e.g. Check prices with Beta"></label>
+          <label class="block text-xs">Assign to<input name="assign_to" maxlength="150" class="input input-sm w-full" list="assignee-names" placeholder="e.g. Sales Finance"></label>
+          <label class="block text-xs">Due<input type="date" name="due" class="input input-sm w-full"></label>
+          <button class="btn btn-primary btn-sm w-full" formaction="{% url 'my_insights:task_make' rule.pk %}"
+                  title="Rows already in an open task are left out">Make task from ticked rows</button>
+        </div>
+      </details>
+    </form>
+    {% include "my_insights/partials/rule_flags.html" %}
+  </section>
+
+  {% include "my_insights/partials/playbook_script.html" %}
+  <section id="playbook" class="card card-border bg-base-100" aria-labelledby="playbook-heading">
+    <div class="card-body gap-3 p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="playbook-heading" class="card-title text-base">Playbook</h2>
+        <a class="link text-sm" href="{% url 'my_insights:tasks' %}?rule={{ rule.name|urlencode }}" title="This rule's tasks">{{ open_task_count }} open task{{ open_task_count|pluralize }} ({{ task_count }} in all)</a>
+      </div>
+      <p class="text-sm text-base-content/70">What to do with flagged rows. Steps are checked in order (if / else if / otherwise), and each row goes to the first step it matches. After every run, new rows are put in tasks automatically, with no AI.</p>
+      {% if steps_saved %}
+      <ol class="list-decimal space-y-1 pl-5 text-sm">{% for text in steps_saved %}<li>{{ text }}</li>{% endfor %}</ol>
+      {% endif %}
+      <details class="collapse collapse-arrow border border-base-300" {% if not steps_saved %}open{% endif %}>
+        <summary class="collapse-title text-sm font-medium">{% if steps_saved %}Change the playbook{% else %}Set up the playbook{% endif %}</summary>
+        <div class="collapse-content">{% include "my_insights/partials/playbook_editor.html" %}</div>
+      </details>
+    </div>
+  </section>
+
+  <div class="grid gap-4 lg:grid-cols-2">
+    <details class="collapse collapse-arrow border border-base-300 bg-base-100" open>
+      <summary class="collapse-title text-sm font-medium">The check</summary>
+      <div class="collapse-content space-y-2 text-sm">
+        {% if rule.prompt %}<p><span class="text-base-content/60">Asked:</span> {{ rule.prompt|linebreaksbr }}</p>{% endif %}
+        {% if rule.settings %}<p><span class="text-base-content/60">Settings:</span> {% for name, value in rule.settings.items %}<span class="badge badge-ghost badge-sm">{{ name }} = {{ value }}</span> {% endfor %}</p>{% endif %}
+        <pre class="overflow-x-auto rounded-box bg-base-200 p-3 text-xs"><code>{{ rule.sql }}</code></pre>
+      </div>
+    </details>
+    <details class="collapse collapse-arrow border border-base-300 bg-base-100">
+      <summary class="collapse-title text-sm font-medium">Runs and versions</summary>
+      <div class="collapse-content space-y-3 text-sm">
+        <ul class="space-y-1">{% for run in runs %}<li><span class="text-base-content/60">{{ run.ran_at|date:"d-m-Y H:i" }}</span> · v{{ run.version }} · {{ run.get_status_display }} · {{ run.rows_flagged|intcomma }} flagged of {{ run.rows_checked|intcomma }}{% if run.message %} · {{ run.message }}{% endif %} · {{ run.ran_by }}</li>{% empty %}<li>Not run yet.</li>{% endfor %}</ul>
+        <ul class="space-y-1">{% for version in versions %}<li>v{{ version.version }} · {{ version.changed_at|date:"d-m-Y H:i" }} · {{ version.changed_by }}</li>{% endfor %}</ul>
+      </div>
+    </details>
+  </div>
+  {% include "my_insights/partials/idle_watch.html" %}
+</div>
+{% endblock %}

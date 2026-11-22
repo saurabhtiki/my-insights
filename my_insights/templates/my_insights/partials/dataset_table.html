@@ -1,5 +1,7 @@
 {% if view == "rows" %}
   {% include "django_datatable/list_table.html" with row_template="my_insights/partials/data_row.html" empty_text="This dataset has no rows." %}
+{% elif view == "flagged" %}
+  {% include "django_datatable/list_table.html" with row_template="my_insights/partials/flagged_row.html" empty_text="No rows are flagged in this data. Rules on its name run when it is loaded (see Exceptions & Flags)." %}
 {% else %}
   {% include "django_datatable/list_table.html" with row_template="my_insights/partials/profile_row.html" empty_text="This dataset has no columns." %}
 {% endif %}
