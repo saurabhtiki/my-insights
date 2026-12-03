@@ -3,4 +3,4 @@ Reusable Django add-on: upload CSV/Excel, explore, build queries/charts/dashboar
 Scope: `docs/project.md`. Current plan: `docs/plan.md`.
 
 # Current phase
-Phase 11c done (Ask AI writes SQL; SQL queries: hand-written, charts, dashboards with filters on tables, KPIs, export, recipes v2; 631 tests). Phase 11 complete.
+Phase 14 done (numbered step tabs on every page; Calculated fields, Query & Charts, Dashboards pages; Flagged sub-tab; 776 tests). Next: to be planned.

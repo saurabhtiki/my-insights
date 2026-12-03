@@ -69,13 +69,24 @@ no files, and a `QUERY_RUN_SECONDS` time limit. The key stays in the user's in-m
 `API_BLOCK_INTERNAL` / `API_ALLOWED_HOSTS`, like Import from API.
 
 **Exceptions & Flags** stores data at rest in your database (unlike the rest of the add-on):
-rules (their SQL and settings), runs, the history log, and for each flagged row its id,
+rules (their SQL and settings, and for a ready-made check its filled-in form), runs, the history log, and for each flagged row its id,
 group, amount, message and details; each rule's playbook steps and the tasks they make
 (title, assignee, due date, status, who approved and who marked rows done). Rules, flags and
 tasks are shared by everyone on the site. "Mine" on the Tasks list matches a task's
 "Assign to" against the logged-in user's login name or full name. Nothing is ever sent:
 a task's message is filled in for the user to copy, and its rows download as CSV.
 For a playbook described in words, the AI sees only the rule's columns and description.
+Ready-made checks (New rule → Pick a check) need no AI: a form writes the SQL.
+A check can use a dataset's per-row calculated fields (made on the query screen or with
+**ƒ Calculated fields** on the dataset's card / page) like columns. Calculated fields live in the
+session only, so a saved rule keeps its own copy of each formula it uses (`Rule.check_form["calculated"]`)
+and writes it into its SQL; it runs the same in a later session without the field.
+The **Wrong calculation** check (phase 13c) keeps its "Should equal" formula in `check_form["expected"]`;
+the formula is compiled again on every build with `formula.compile_formula`, per row only, and must give
+the same kind (number / text / date) as the column it checks.
+**Company lists** (Exceptions & Flags → Company lists) hold holidays, limits and keywords shared by all
+rules; a rule reads its list again on every run (as a small table called "List: <name>").
+After an upgrade, run `migrate` again (phase 12 adds two columns to the rules table and the company lists table).
 The AI writes each rule's SQL once. It sees column names and types, and up to
 `AI_SAMPLE_ROWS` sample rows only if the user ticks the box (minus columns they leave out).
 Before it runs, every SQL must be one read-only SELECT on the loaded datasets: no files, no

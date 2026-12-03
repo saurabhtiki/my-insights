@@ -1,6 +1,7 @@
 {% load humanize %}
 <tr class="{% if not row.active %}opacity-60{% endif %}">
   <td><a class="link link-hover font-medium" href="{% url 'my_insights:rule_detail' row.id %}" title="Open this rule: its SQL, flagged rows and history">{{ row.name }}</a>
+    {% if row.check_title %}<span class="badge badge-outline badge-sm" title="Made from the ready-made check “{{ row.check_title }}”: it opens as a form">Form</span>{% endif %}
     {% if not row.active %}<span class="badge badge-ghost badge-sm" title="Turned off: it doesn't run">off</span>{% endif %}</td>
   <td>{{ row.scope }}</td>
   <td>{% include "my_insights/partials/severity_badge.html" with severity=row.severity_key %}</td>

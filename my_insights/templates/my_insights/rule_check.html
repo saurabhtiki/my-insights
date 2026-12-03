@@ -1,0 +1,281 @@
+{% extends base_template %}
+{% block title %}{% if rule %}Edit {{ rule.name }}{% else %}New rule: {{ check.title }}{% endif %}{% endblock %}
+{% block content %}
+{% include "my_insights/partials/idle_script.html" %}
+{% if formula_fields is not None %}{% include "my_insights/partials/formula_script.html" %}{% endif %}
+<script>
+  // Wrong calculation: the "Should equal" box. The query screen's formula box (chips, IF and
+  // SWITCH builders) plus starter patterns: their blanks [A?], [B?], [Rate?], [Type?] get
+  // selected one by one, so a clicked field replaces them. The ? keeps real columns (e.g. one
+  // called Rate) from ever being taken for a blank.
+  var STARTER_BLANK = /\[(A|B|Rate|Type)\?\]/;
+  function checkFormula() {
+    const base = formulaBox("row", false);
+    return {
+      ...base,
+      showFormula() {},
+      insert(snippet) { base.insert.call(this, snippet); this.nextPlaceholder(); },
+      nextPlaceholder() {
+        const box = this.$refs.ftext;
+        const found = STARTER_BLANK.exec(box.value);
+        if (found) box.setSelectionRange(found.index, found.index + found[0].length);
+      },
+      fill(text) {
+        const box = this.$refs.ftext;
+        box.value = text;
+        box.focus();
+        box.setSelectionRange(text.length, text.length);
+        this.nextPlaceholder();
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+      useSaved(event) {
+        if (event.target.value) this.fill(event.target.value);
+        event.target.value = "";
+      },
+    };
+  }
+  // The "Only rows where" box: one line per test (column, test, value). Plain form fields,
+  // so the server reads them as lists: filter_column, filter_op, filter_a, filter_b.
+  function checkFilters(configId) {
+    const config = JSON.parse(document.getElementById(configId).textContent);
+    return {
+      columns: config.columns,
+      ops: config.ops,
+      rows: config.rows.map((row) => ({ column: row.column, op: row.op, a: row.a || "", b: row.b || "" })),
+      kind(row) {
+        const found = this.columns.find((column) => column.name === row.column);
+        return found ? found.kind : "text";
+      },
+      opsFor(row) { return this.ops[this.kind(row)] || []; },
+      add() {
+        const first = this.columns[0];
+        if (!first) return;
+        this.rows.push({ column: first.name, op: (this.ops[first.kind] || [[""]])[0][0], a: "", b: "" });
+      },
+      changed(row) {
+        const ops = this.opsFor(row);
+        if (!ops.some((op) => op[0] === row.op)) row.op = ops.length ? ops[0][0] : "";
+      },
+      needsA(row) { return !["blank", "not_blank", "yes", "no"].includes(row.op); },
+      needsB(row) { return row.op === "between"; },
+      inputType(row) { return this.kind(row) === "date" ? "date" : "text"; },
+    };
+  }
+</script>
+<div class="space-y-6" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+  <div class="breadcrumbs text-sm">
+    <ul>
+      <li><a href="{% url 'my_insights:exceptions' %}" title="Back to all rules">Exceptions &amp; Flags</a></li>
+      {% if rule %}<li><a href="{% url 'my_insights:rule_detail' rule.pk %}">{{ rule.name }}</a></li><li>Edit</li>
+      {% else %}<li><a href="{% url 'my_insights:rule_check_pick' %}" title="All ready-made checks">New rule</a></li><li>{{ check.title }}</li>{% endif %}
+    </ul>
+  </div>
+
+  {% if rule %}
+    {% with heading="Edit: "|add:rule.name subheading="Change the form and press Show what it flags. Saving makes a new version if the check changed." %}{% include "my_insights/partials/top_bar.html" %}{% endwith %}
+  {% else %}
+    {% with heading=check.title subheading=check.summary %}{% include "my_insights/partials/top_bar.html" %}{% endwith %}
+    {% include "my_insights/partials/new_rule_tabs.html" with active="check" %}
+  {% endif %}
+
+  <section id="check-form-card" class="card card-border bg-base-100" aria-labelledby="check-form-heading">
+    <form id="check-form" class="card-body gap-4 p-4" hx-post="{% url 'my_insights:rule_check_build' %}" hx-target="#rule-result" hx-swap="outerHTML"
+          hx-disabled-elt="find button[type=submit]" x-data="{ v: {{ alpine_state }} }">
+      {% csrf_token %}
+      <input type="hidden" name="kind" value="{{ check.kind }}">
+      <input type="hidden" name="page" value="check">
+      {% if rule %}<input type="hidden" name="rule" value="{{ rule.pk }}">{% endif %}
+      {# the rule's own copies of the calculated fields it uses: {name: formula} #}
+      <input type="hidden" name="calculated" value="{{ calculated_json }}">
+      <input type="hidden" name="calculated_for" value="{{ form.dataset }}">
+      <div>
+        <h2 id="check-form-heading" class="card-title text-base">1 · {{ check.title }}</h2>
+        <p class="text-sm text-base-content/70"><span class="font-medium">For example:</span> {{ check.examples }}</p>
+        {% if calc_names %}<p class="mt-1 text-xs text-base-content/60">Boxes marked <b>ƒ</b> are calculated fields of {{ form.dataset }}, e.g. Gross = [Basic] + [DA]. The rule keeps its own copy of each one it uses.</p>{% endif %}
+      </div>
+
+      {% for change in formula_changes %}
+      <div role="status" class="alert alert-info alert-soft items-start py-2 text-sm" x-data="{ done: false }" x-show="!done">
+        <div class="space-y-1">
+          <p>This rule uses its own copy of <b>{{ change.name }}</b> = <code>{{ change.copy }}</code>.</p>
+          {% if change.now %}<p>In {{ form.dataset }} it is now <code>{{ change.now }}</code>.</p>
+          {% else %}<p>{{ form.dataset }} no longer has this field. The rule keeps working with its copy.</p>{% endif %}
+        </div>
+        {% if change.now %}
+        <button type="button" class="btn btn-sm" data-name="{{ change.name }}"
+                @click="const box = document.querySelector('#check-form [name=calculated]'); const copies = JSON.parse(box.value || '{}'); delete copies[$el.dataset.name]; box.value = JSON.stringify(copies); done = true"
+                title="Use the field as it is now in {{ form.dataset }}. Then press Show what it flags and save to keep it.">Use the new formula</button>
+        {% endif %}
+      </div>
+      {% endfor %}
+
+      <div class="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+        <label class="form-control block">
+          <span class="label text-sm">Data to check</span>
+          <select name="dataset" class="select select-sm w-full"
+                  hx-get="{% url 'my_insights:rule_check_form' check.kind %}?refresh=1" hx-trigger="change" hx-include="closest form"
+                  hx-target="#check-form-card" hx-select="#check-form-card" hx-swap="outerHTML"
+                  title="The dataset whose rows get flagged, e.g. Payments. The rule runs whenever a dataset with this name is loaded.">
+            {% for dataset in datasets %}<option value="{{ dataset.name }}"{% if dataset.name == form.dataset %} selected{% endif %}>{{ dataset.name }}</option>{% endfor %}
+          </select>
+        </label>
+
+        {% for view in fields %}{% with f=view.f %}
+        <div class="{% if f.kind == 'columns' or f.kind == 'pairs' or f.kind == 'formula' %}md:col-span-2 lg:col-span-3{% endif %}" {% if view.show %}x-show="{{ view.show }}" x-cloak{% endif %}>
+          {% if f.kind == "tick" %}
+          <label class="label mt-6 cursor-pointer gap-2 text-sm" title="{{ f.help }}">
+            <input type="checkbox" name="{{ f.name }}" class="checkbox checkbox-sm" x-model="v.{{ f.name }}"{% if view.value %} checked{% endif %}> {{ f.label }}
+          </label>
+          {% elif f.kind == "columns" %}
+          <fieldset title="{{ f.help }}">
+            <legend class="label text-sm">{{ f.label }}{% if not f.required %} <span class="text-base-content/50">(optional)</span>{% endif %}</legend>
+            <div class="flex flex-wrap gap-x-4 gap-y-1">
+              {% for name in view.options %}<label class="label cursor-pointer gap-1 text-sm"><input type="checkbox" name="{{ f.name }}" value="{{ name }}" class="checkbox checkbox-xs"{% if name in view.value %} checked{% endif %}>{% if f.source != "other" and name in calc_names %}ƒ {% endif %}{{ name }}</label>{% empty %}<span class="text-sm text-base-content/60">No suitable columns.</span>{% endfor %}
+            </div>
+            {% if f.help %}<p class="mt-1 text-xs text-base-content/60">{{ f.help }}</p>{% endif %}
+          </fieldset>
+          {% elif f.kind == "formula" %}
+          <fieldset class="space-y-2 rounded-box border border-base-300 p-3" x-data="checkFormula()">
+            <legend class="label px-1 text-sm">{{ f.label }}</legend>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs text-base-content/70">Start from:</span>
+              <button type="button" class="btn btn-xs" @click="fill('[A?] + [B?]')"
+                      title="A sum, e.g. Total = [Amount] + [Tax]. Then click a field below to replace A, then B.">A + B</button>
+              <button type="button" class="btn btn-xs" @click="fill('[A?] * [Rate?] / 100')"
+                      title="A % of a column, e.g. Tax = [Amount] * [Tax rate] / 100. Then click fields to replace A and Rate.">A × rate %</button>
+              <button type="button" class="btn btn-xs" @click="fill($el.dataset.pattern)" data-pattern='[A?] * IFS([Type?] = "X", 5, [Type?] = "Y", 10, 2) / 100'
+                      title="A different rate per type, e.g. commission 5% for product X, 10% for Y, else 2%. Click fields to replace A and Type, then type your values and rates.">Rate by type</button>
+              {% if view.saved %}
+              <select class="select select-xs w-auto" @change="useSaved($event)" aria-label="Use a saved field"
+                      title="Copy the formula of a calculated field of {{ form.dataset }} into the box. The message then names the field.">
+                <option value="">Use a saved field…</option>
+                {% for name, formula in view.saved %}<option value="{{ formula }}">ƒ {{ name }}</option>{% endfor %}
+              </select>
+              {% endif %}
+            </div>
+            {% include "my_insights/partials/formula_chips.html" with fields=formula_fields %}
+            <textarea name="{{ f.name }}" x-ref="ftext" rows="2" maxlength="2000" spellcheck="false" class="textarea w-full font-mono"
+                      placeholder="e.g. [Amount] + [Tax]   or   [Bill date] + 30"
+                      hx-post="{% url 'my_insights:rule_check_formula' %}" hx-trigger="load, input changed delay:400ms, change from:[name=check_column]"
+                      hx-include="closest form" hx-target="#expected-check" hx-swap="innerHTML" hx-sync="this:replace" hx-disabled-elt="#expected-check"
+                      title="{{ f.help }}">{{ view.value|default_if_none:'' }}</textarea>
+            <div id="expected-check" class="min-h-5" aria-live="polite"></div>
+            <p class="text-xs text-base-content/60">{{ f.help }} A date + 30 is 30 days later.</p>
+            {% include "my_insights/partials/formula_builders.html" with fields=formula_fields %}
+          </fieldset>
+          {% elif f.kind == "pairs" %}
+          <fieldset title="{{ f.help }}">
+            <legend class="label text-sm">{{ f.label }}</legend>
+            <div class="space-y-1">
+              {% for pair in view.rows %}
+              <div class="flex flex-wrap items-center gap-2">
+                <select name="{{ f.name }}_a" class="select select-xs w-44" aria-label="Column of {{ form.dataset }}">
+                  <option value="">(column here)</option>
+                  {% for name in view.left %}<option value="{{ name }}"{% if name == pair.0 %} selected{% endif %}>{% if name in calc_names %}ƒ {% endif %}{{ name }}</option>{% endfor %}
+                </select>
+                <span class="text-base-content/60">=</span>
+                <select name="{{ f.name }}_b" class="select select-xs w-44" aria-label="Column of the other data">
+                  <option value="">(column there)</option>
+                  {% for name in view.right %}<option value="{{ name }}"{% if name == pair.1 %} selected{% endif %}>{{ name }}</option>{% endfor %}
+                </select>
+              </div>
+              {% endfor %}
+            </div>
+            <p class="mt-1 text-xs text-base-content/60">{{ f.help }}{% if not view.right %} Pick the other data first.{% endif %}</p>
+          </fieldset>
+          {% else %}
+          <label class="form-control block">
+            <span class="label text-sm">{{ f.label }}{% if not f.required and f.kind == "column" or not f.required and f.kind == "company_list" and f.list_kind != "holidays" or not f.required and f.kind == "limit_item" %} <span class="text-base-content/50">(optional)</span>{% endif %}</span>
+            {% if f.kind == "column" %}
+            <select name="{{ f.name }}" class="select select-sm w-full" title="{{ f.help }}"{% if view.model %} x-model="v.{{ f.name }}"{% endif %}>
+              <option value="">{% if f.required %}Pick a column{% else %}(none){% endif %}</option>
+              {% for name in view.options %}<option value="{{ name }}"{% if name == view.value %} selected{% endif %}>{% if f.source != "other" and name in calc_names %}ƒ {% endif %}{{ name }}</option>{% endfor %}
+            </select>
+            {% elif f.kind == "other_dataset" %}
+            <select name="{{ f.name }}" class="select select-sm w-full" title="{{ f.help }}"
+                    hx-get="{% url 'my_insights:rule_check_form' check.kind %}?refresh=1" hx-trigger="change" hx-include="closest form"
+                    hx-target="#check-form-card" hx-select="#check-form-card" hx-swap="outerHTML">
+              <option value="">Pick the other data</option>
+              {% for name in view.options %}<option value="{{ name }}"{% if name == view.value %} selected{% endif %}>{{ name }}</option>{% endfor %}
+            </select>
+            {% elif f.kind == "company_list" or f.kind == "limit_item" %}
+            <div class="flex items-center gap-1">
+              <select name="{{ f.name }}" class="select select-sm w-full" title="{{ f.help }}">
+                <option value="">{% if f.kind == "limit_item" %}(none: type the limit){% else %}(none){% endif %}</option>
+                {% for option in view.options %}
+                {% if f.kind == "limit_item" %}<option value="{{ option.0 }}"{% if option.0 == view.value %} selected{% endif %}>{{ option.1 }}</option>
+                {% else %}<option value="{{ option }}"{% if option == view.value %} selected{% endif %}>{{ option }}</option>{% endif %}
+                {% endfor %}
+              </select>
+              <a href="{% url 'my_insights:company_lists' %}" target="_blank" rel="noopener" class="btn btn-ghost btn-xs btn-square"
+                 title="Open Company lists in a new tab to add or change a list. Then come back and press ↻." aria-label="Open Company lists">↗</a>
+              <button type="button" class="btn btn-ghost btn-xs btn-square" aria-label="Reload the lists"
+                      hx-get="{% url 'my_insights:rule_check_form' check.kind %}?refresh=1" hx-include="closest form"
+                      hx-target="#check-form-card" hx-select="#check-form-card" hx-swap="outerHTML"
+                      title="Reload the lists after changing them on the Company lists page (what you typed here stays)">↻</button>
+            </div>
+            {% if not view.options %}<span class="mt-1 block text-xs {% if f.required %}text-warning{% else %}text-base-content/60{% endif %}">No such list yet: make one on the Company lists page (↗).</span>{% endif %}
+            {% elif f.kind == "choice" %}
+            <select name="{{ f.name }}" class="select select-sm w-full" x-model="v.{{ f.name }}" title="{{ f.help|default:f.label }}">
+              {% for value, label in f.choices %}<option value="{{ value }}"{% if value == view.value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            {% elif f.kind == "number" %}
+            <input name="{{ f.name }}" value="{{ view.value|default_if_none:'' }}" inputmode="decimal" class="input input-sm w-full"
+                   placeholder="{{ f.placeholder }}" title="{{ f.help }}"{% if f.required %} required{% endif %}>
+            {% else %}
+            <input name="{{ f.name }}" value="{{ view.value|default_if_none:'' }}" maxlength="500" class="input input-sm w-full"
+                   placeholder="{{ f.placeholder }}" title="{{ f.help }}">
+            {% endif %}
+            {% if f.help %}<span class="mt-1 block text-xs text-base-content/60">{{ f.help }}</span>{% endif %}
+          </label>
+          {% endif %}
+        </div>
+        {% endwith %}{% endfor %}
+      </div>
+
+      {{ filter_config|json_script:"check-filter-config" }}
+      <fieldset class="rounded-box bg-base-200 p-3" x-data="checkFilters('check-filter-config')"
+                {% if check.kind == "custom" %}x-init="if (!rows.length) add()"{% endif %}>
+        <legend class="sr-only">{{ check.filter_label }}</legend>
+        <div class="mb-2 flex flex-wrap items-center gap-2 text-sm">
+          <span class="font-medium" title="{% if check.kind == 'custom' %}The tests a row must pass to be flagged{% else %}Check only the rows that pass these tests, e.g. Mode is one of Cash{% endif %}">{{ check.filter_label }}</span>
+          {% if check.kind != "custom" %}<span class="text-base-content/50">(optional)</span>{% endif %}
+          <label class="label ml-auto cursor-pointer gap-1 text-xs" x-show="rows.length > 1" title="Ticked: passing any one test is enough (OR). Not ticked: every test must pass (AND).">
+            <input type="checkbox" name="filter_any" class="checkbox checkbox-xs"{% if form.filter_any %} checked{% endif %}> Any one is enough
+          </label>
+        </div>
+        <ul class="space-y-1">
+          <template x-for="(row, index) in rows" :key="index">
+            <li class="flex flex-wrap items-center gap-2 rounded-field bg-base-100 px-2 py-1 text-sm">
+              <select name="filter_column" x-model="row.column" @change="changed(row)" class="select select-xs w-auto max-w-48" aria-label="Column">
+                <template x-for="column in columns" :key="column.name"><option :value="column.name" x-text="(column.calc ? 'ƒ ' : '') + column.name" :selected="column.name === row.column"></option></template>
+              </select>
+              <select name="filter_op" x-model="row.op" class="select select-xs w-auto" aria-label="Test">
+                <template x-for="op in opsFor(row)" :key="op[0]"><option :value="op[0]" x-text="op[1]" :selected="op[0] === row.op"></option></template>
+              </select>
+              <input name="filter_a" x-model="row.a" x-show="needsA(row)" :type="inputType(row)" class="input input-xs w-40"
+                     :placeholder="row.op === 'in' || row.op === 'not_in' ? 'e.g. Cash, Card' : (row.op === 'between' ? 'from' : 'value')"
+                     title="For “is one of”, separate the values with commas. Put a value that has a comma in double quotes, e.g. Pune, &quot;Mumbai, West&quot;" aria-label="Value">
+              <input name="filter_b" x-model="row.b" x-show="needsB(row)" :type="inputType(row)" class="input input-xs w-40" placeholder="to" aria-label="To">
+              <button type="button" class="btn btn-ghost btn-xs btn-square ml-auto" @click="rows.splice(index, 1)" title="Remove this test" aria-label="Remove">✕</button>
+            </li>
+          </template>
+        </ul>
+        <p class="text-xs text-base-content/60" x-show="!rows.length">No tests yet. Press “+ Add a test”, e.g. Amount &gt; 20000.</p>
+        <p class="mt-1 text-xs text-base-content/60" x-show="rows.length">Add more tests to narrow it down, e.g. Amount &gt; 20000 <b>and</b> Type is one of Payment.</p>
+        <button type="button" class="btn btn-xs mt-2" @click="add()" title="Add a test on another column. All tests must pass, unless you tick “Any one is enough”.">+ Add a test</button>
+      </fieldset>
+
+      <div class="flex flex-wrap items-center gap-3">
+        <button type="submit" class="btn btn-primary" title="{% if blocked %}{{ blocked }}{% else %}Write the check and run it on the loaded data (nothing is saved yet){% endif %}"{% if blocked %} disabled{% endif %}>
+          <span class="loading loading-spinner loading-sm htmx-indicator"></span>Show what it flags
+        </button>
+        <span class="text-xs text-base-content/60">Works without AI. Change anything and press it again.</span>
+      </div>
+    </form>
+  </section>
+
+  {% include "my_insights/partials/rule_result.html" %}
+  {% include "my_insights/partials/idle_watch.html" %}
+</div>
+{% endblock %}

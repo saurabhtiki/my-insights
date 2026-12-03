@@ -1,5 +1,11 @@
 {% load humanize %}
 <div id="rule-result" class="space-y-4">
+  {% if check_page and draft %}<input type="hidden" id="check-draft" name="draft" value="{{ draft.key }}" form="check-form">{% endif %}
+  {% if check_page and draft and draft.sql and not draft.check_kind %}
+  <div id="check-form-card" hx-swap-oob="true" role="status" class="alert alert-soft alert-info">
+    <span>This rule is now plain SQL: the form no longer applies. Change it below, or save it.</span>
+  </div>
+  {% endif %}
   {% if problem %}<div role="alert" class="alert alert-soft alert-error">{{ problem }}</div>{% endif %}
   {% if draft %}
     {% if draft.question %}
@@ -37,7 +43,7 @@
           {% endif %}
         {% endif %}{% endwith %}
 
-        {% if draft.settings %}
+        {% if draft.settings and not draft.check_kind %}
         <form class="flex flex-wrap items-end gap-3 rounded-box bg-base-200 p-3" hx-post="{% url 'my_insights:rule_settings' draft.key %}"
               hx-target="#rule-result" hx-swap="outerHTML" hx-disabled-elt="find button">
           {% csrf_token %}
@@ -56,15 +62,34 @@
           <summary class="cursor-pointer" title="The exact check that runs. It only reads your data, never changes it.">SQL</summary>
           <pre class="mt-1 overflow-x-auto rounded-box bg-base-200 p-3 text-xs"><code>{{ draft.sql }}</code></pre>
           {% if draft.columns %}<p class="mt-1 text-base-content/70">Columns it needs: {% for name, columns in draft.columns.items %}{{ name }}: {{ columns|join:", " }}{% if not forloop.last %}; {% endif %}{% endfor %}. If one goes missing, the rule shows “needs attention”.</p>{% endif %}
+          <form class="mt-2 space-y-2" hx-post="{% url 'my_insights:rule_sql' draft.key %}" hx-target="#rule-result" hx-swap="outerHTML" hx-disabled-elt="find button"
+                {% if draft.check_kind %}hx-confirm="After this the rule no longer opens as a form. Change the SQL?"{% endif %}>
+            {% csrf_token %}
+            {% if check_page %}<input type="hidden" name="page" value="check">{% endif %}
+            <textarea name="sql" rows="8" class="textarea textarea-sm w-full font-mono text-xs" spellcheck="false" aria-label="SQL"
+                      title="Change the SQL by hand. Settings are written $name. It may only read your data.">{{ draft.sql }}</textarea>
+            <button class="btn btn-sm" title="Run the changed SQL (no AI){% if draft.check_kind %}. The rule then no longer opens as a form.{% endif %}"><span class="loading loading-spinner loading-xs htmx-indicator"></span>Run my SQL</button>
+            {% if draft.check_kind %}<span class="text-xs text-base-content/60">Changing the SQL turns this into a plain SQL rule.</span>{% endif %}
+          </form>
         </details>
+        {% if draft.check_kind and draft.preview and not draft.preview.problem %}
+        <div>
+          <button type="button" class="btn btn-sm btn-ghost" hx-post="{% url 'my_insights:rule_open_query' draft.key %}" hx-swap="none"
+                  title="Open this result on the SQL query screen, to chart it, export it or put it on a dashboard. Nothing is saved.">📊 Open as SQL query</button>
+        </div>
+        {% endif %}
       </div>
     </section>
     {% endif %}
 
+    {% if not draft.check_kind or ai_ready and draft.sql %}
     <section class="card card-border bg-base-100" aria-label="Change the rule">
-      <form class="card-body gap-2 p-4" hx-post="{% url 'my_insights:rule_ask' %}" hx-target="#rule-result" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <form class="card-body gap-2 p-4" hx-post="{% url 'my_insights:rule_ask' %}" hx-target="#rule-result" hx-swap="outerHTML" hx-disabled-elt="find button"
+            {% if draft.check_kind %}hx-confirm="After this the rule no longer opens as a form. Ask the AI?"{% endif %}>
         {% csrf_token %}
         <input type="hidden" name="draft" value="{{ draft.key }}">
+        {% if check_page %}<input type="hidden" name="page" value="check">{% endif %}
+        {% if draft.check_kind %}<p class="text-xs text-base-content/60">Refining with the AI turns this into a plain SQL rule: it will no longer open as a form.</p>{% endif %}
         <label class="form-control block">
           <span class="label text-sm">{% if draft.question %}Your answer{% else %}Change it <span class="text-base-content/50">(optional)</span>{% endif %}</span>
           <textarea name="text" rows="2" maxlength="{{ max_prompt }}" class="textarea textarea-sm w-full" required
@@ -75,17 +100,19 @@
         <div><button class="btn btn-sm btn-secondary btn-soft" title="Send to the AI; the check runs again"{% if not ai_ready %} disabled{% endif %}><span class="loading loading-spinner loading-xs htmx-indicator"></span>✨ {% if draft.question %}Answer{% else %}Refine{% endif %}</button></div>
       </form>
     </section>
+    {% endif %}
 
     {% if draft.sql and draft.preview and not draft.preview.problem %}
     <section class="card card-border bg-base-100" aria-labelledby="rule-save-heading">
       <form class="card-body gap-3 p-4" hx-post="{% url 'my_insights:rule_save' draft.key %}" hx-target="#rule-result" hx-swap="outerHTML" hx-disabled-elt="find button">
         {% csrf_token %}
+        {% if check_page %}<input type="hidden" name="page" value="check">{% endif %}
         <h2 id="rule-save-heading" class="card-title text-base">3 · Save the rule</h2>
         {% if no_key %}{% include "my_insights/partials/no_key_warning.html" with dataset_name=draft.dataset_names.0 %}{% endif %}
         <div class="grid gap-3 md:grid-cols-4">
           <label class="form-control block md:col-span-2">
             <span class="label text-sm">Name</span>
-            <input name="name" required maxlength="200" value="{{ rule.name|default:'' }}" class="input input-sm w-full" placeholder="e.g. Price below 3-month average" title="A short name for the list of rules">
+            <input name="name" required maxlength="200" value="{% if rule %}{{ rule.name }}{% else %}{{ draft.suggested_name }}{% endif %}" class="input input-sm w-full" placeholder="e.g. Price below 3-month average" title="A short name for the list of rules">
           </label>
           <label class="form-control block">
             <span class="label text-sm">Scope</span>

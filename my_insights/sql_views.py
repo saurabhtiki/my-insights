@@ -26,6 +26,7 @@ from .query_views import (
     _result_table,
     _saved_notice,
     _take_notice,
+    query_table,
     table_rows,
 )
 from .querying import QueryFailed
@@ -84,6 +85,8 @@ def _start(params, workspace):
 
 @require_http_methods(["GET", "POST"])
 def query_sql(request):
+    if request.method == "GET" and request.GET.get("draft"):  # a click inside the result table
+        return query_table(request, request.GET["draft"])
     workspace, expired = current_workspace(request)
     is_htmx = request.headers.get("HX-Request") == "true"
     if workspace is None or not workspace.datasets:
@@ -248,6 +251,7 @@ def query_sql(request):
             request,
             workspace,
             False,
+            step="query",
             **chart_ctx,
             spec=spec,
             tables_json=json.dumps(spec.tables),

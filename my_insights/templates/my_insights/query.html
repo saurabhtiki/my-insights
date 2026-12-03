@@ -33,21 +33,12 @@
 </div>
 
 {% include "my_insights/partials/chart_script.html" %}
+{% include "my_insights/partials/formula_script.html" %}
 <script>
-  // ---- formula helpers (used by the calculated-field box) ----
-  function fieldRef(name) { return "[" + String(name).replace(/]/g, "]]") + "]"; }
-  function formulaLiteral(value) {
-    const text = String(value ?? "").trim();
-    if (text === "") return '""';
-    if (/^-?\d+(\.\d+)?$/.test(text) || /^\[.*\]$/.test(text)) return text;
-    return '"' + text.replace(/"/g, '""') + '"';
-  }
   function queryScreen(formulaOpen, formulaMode, hasGroups) {
     return {
-      // Calculated field box: "row" (each row) or "group" (each group's totals). A new field
-      // starts on "group" when the query has a Group by, else "row".
-      formulaMode: formulaMode || "row",
-      totalOf: "SUM",  // Per group: a clicked field adds e.g. SUM([Basic])
+      ...formulaBox(formulaMode, hasGroups),
+      showFormula() { this.$refs.dialog.showModal(); },
       // Small screens: is the builder panel slid in? Kept on window, because every change
       // swaps in a new screen.
       panelOpen: window.queryPanelOpen === true,
@@ -87,108 +78,8 @@
         htmx.trigger(form, "submit");
       },
       init() { if (formulaOpen) this.$nextTick(() => this.$refs.dialog.showModal()); },
-      newFormula() { this.openFormula("", "", "", hasGroups); },
-      openFormula(name, text, original, perGroup) {
-        this.formulaMode = perGroup ? "group" : "row";
-        this.$refs.fname.value = name;
-        this.$refs.ftext.value = text;
-        this.$refs.forig.value = original;
-        document.getElementById("formula-check").innerHTML = "";
-        this.$refs.dialog.showModal();
-        // after Alpine has ticked the Per row / Per group radio, so the check sends the right one
-        this.$nextTick(() => this.recheckFormula());
-        (name ? this.$refs.ftext : this.$refs.fname).focus();
-      },
-      chipRef(chip) {
-        const ref = fieldRef(chip.dataset.name);
-        return this.formulaMode === "group" && !chip.dataset.total ? this.totalOf + "(" + ref + ")" : ref;
-      },
-      recheckFormula() { if (this.$refs.ftext.value.trim()) htmx.trigger(this.$refs.ftext, "check-now"); },
-      insert(snippet) {
-        if (!snippet) return;
-        const box = this.$refs.ftext;
-        const start = box.selectionStart ?? box.value.length;
-        const end = box.selectionEnd ?? start;
-        const before = box.value.slice(0, start);
-        const spacer = before && !/[\s(]$/.test(before) && !/^[),]/.test(snippet) ? " " : "";
-        box.value = before + spacer + snippet + box.value.slice(end);
-        const caret = start + spacer.length + snippet.length;
-        box.focus();
-        box.setSelectionRange(caret, caret);
-        box.dispatchEvent(new Event("input", { bubbles: true }));
-      },
     };
   }
-  // IF builder tests per field kind: [key, label]. A sign key (=, >…) is written as it is.
-  var BLANK_TESTS = [["blank", "is blank"], ["filled", "is not blank"]];
-  var CONDITION_TESTS = {
-    number: [["=", "= equal to"], ["<>", "≠ not equal to"], [">", "> more than"], ["<", "< less than"],
-             [">=", "≥ at least"], ["<=", "≤ at most"], ...BLANK_TESTS],
-    text: [["=", "is"], ["<>", "is not"], ["contains", "contains"], ["not_contains", "does not contain"],
-           ["starts", "starts with"], ["ends", "ends with"], ...BLANK_TESTS],
-    date: [["=", "is on"], ["<>", "is not on"], ["<", "is before"], [">", "is after"],
-           ["<=", "on or before"], [">=", "on or after"], ...BLANK_TESTS],
-    "yes/no": [["yes", "is yes"], ["no", "is no"], ...BLANK_TESTS],
-  };
-  var TEXT_FUNCTIONS = { contains: "CONTAINS", not_contains: "NOT CONTAINS", starts: "STARTS_WITH", ends: "ENDS_WITH" };
-  function conditionBuilder() {
-    return {
-      rows: [{ field: "", op: "=", value: "", result: "" }],
-      otherwise: "",
-      kinds: {},
-      init() {
-        const data = document.getElementById("formula-field-kinds");
-        this.kinds = data ? JSON.parse(data.textContent) : {};
-      },
-      kindOf(field) { return this.kinds[field] || "number"; },
-      testsFor(field) { return CONDITION_TESTS[this.kindOf(field)]; },
-      fitTest(row) {  // a new field keeps its test only when that field offers it
-        const tests = this.testsFor(row.field);
-        if (!tests.some((test) => test[0] === row.op)) row.op = tests[0][0];
-      },
-      needsValue(row) { return !["blank", "filled", "yes", "no"].includes(row.op); },
-      placeholderFor(row) {
-        return { text: "e.g. Pune", date: "e.g. 31-03-2026" }[this.kindOf(row.field)] || "e.g. 10";
-      },
-      condition(row) {
-        const ref = fieldRef(row.field);
-        const typed = String(row.value ?? "").trim();
-        // a text field compares with text even when the value looks like a number, e.g. a PIN code
-        const value = this.kindOf(row.field) === "text" && !/^\[.*\]$/.test(typed)
-          ? '"' + typed.replace(/"/g, '""') + '"' : formulaLiteral(typed);
-        if (row.op === "blank") return "ISBLANK(" + ref + ")";
-        if (row.op === "filled") return "NOT ISBLANK(" + ref + ")";
-        if (row.op === "yes") return ref;
-        if (row.op === "no") return "NOT " + ref;
-        if (TEXT_FUNCTIONS[row.op]) return TEXT_FUNCTIONS[row.op] + "(" + ref + ", " + value + ")";
-        return ref + " " + row.op + " " + value;
-      },
-      build() {
-        const parts = this.rows.filter((row) => row.field).map((row) =>
-          [this.condition(row), formulaLiteral(row.result)]);
-        if (!parts.length) return "";
-        const tail = this.otherwise.trim() === "" ? "" : ", " + formulaLiteral(this.otherwise);
-        if (parts.length === 1) return "IF(" + parts[0].join(", ") + tail + ")";
-        return "IFS(" + parts.map((part) => part.join(", ")).join(", ") + tail + ")";
-      },
-    };
-  }
-  function switchBuilder() {
-    return {
-      field: "",
-      rows: [{ match: "", result: "" }],
-      otherwise: "",
-      build() {
-        if (!this.field) return "";
-        const parts = [fieldRef(this.field)];
-        this.rows.filter((row) => row.match.trim() !== "").forEach((row) =>
-          parts.push(formulaLiteral(row.match), formulaLiteral(row.result)));
-        if (this.otherwise.trim() !== "") parts.push(formulaLiteral(this.otherwise));
-        return "SWITCH(" + parts.join(", ") + ")";
-      },
-    };
-  }
-
   // ---- drag and drop: a field dropped in a box posts "add_group:Amount" etc. ----
   function querySubmit(action) {
     const form = document.getElementById("query-form");

@@ -226,8 +226,10 @@ def test_text_filters(sales):
     group = [GroupItem("g", "Branch")]
     value = [ValueItem("v", "*", "rows")]
     cases = [
-        (FilterItem("f", "Branch", "", "in", ["MUM", BLANK]), ["MUM", None]),
-        (FilterItem("f", "Branch", "", "not_in", ["MUM", BLANK]), ["DEL", "mum"]),
+        # case does not matter: MUM also finds "mum"
+        (FilterItem("f", "Branch", "", "in", ["MUM", BLANK]), ["MUM", "mum", None]),
+        (FilterItem("f", "Branch", "", "in", ["Mum"]), ["MUM", "mum"]),
+        (FilterItem("f", "Branch", "", "not_in", ["mum", BLANK]), ["DEL"]),
         (FilterItem("f", "Branch", "", "contains", ["um"]), ["MUM", "mum"]),
         (FilterItem("f", "Branch", "", "blank", []), [None]),
     ]
@@ -304,6 +306,7 @@ def test_only_filters_shows_the_matching_rows(sales):
     assert [row[1:] for row in rows] == [
         ["MUM", "A1", 100, 60, 2, 40],
         ["MUM", "A1", 200, 150, 5, 50],
+        ["mum", "C3", 70, 0, 12, 70],  # case does not matter
     ]
     assert result.totals is None and plan.notes  # the note says how to get totals
     labels, rows, _, _ = run(workspace, dataset, spec_of(dataset, top_n=2))  # nothing at all
@@ -735,3 +738,28 @@ def test_switching_tabs_on_a_saved_query_keeps_it_saved(client):
     assert "▦ Add to dashboard ▾</div>" in page  # back on Table: the menu, not a grey button
     page = post(client, dataset, action="add_group:Branch", query_id=query_id, **fields)
     assert "Not saved" in page.content.decode()  # a real change still counts
+
+
+def test_a_date_plus_days_is_a_date():
+    fields = Fields({"Bill date": "date", "Days": "integer"}, {})
+    later = compile_formula("[Bill date] + 30", fields)
+    assert later.kind == "date" and "+ CAST(30 AS INTEGER)" in later.sql
+    earlier = compile_formula("[Bill date] - [Days]", fields)
+    assert earlier.kind == "date" and "- CAST(" in earlier.sql
+    with pytest.raises(FormulaError):
+        compile_formula("[Bill date] + [Bill date]", fields)
+    with pytest.raises(FormulaError):
+        compile_formula("30 + [Bill date]", fields)
+
+
+@pytest.mark.django_db
+def test_query_screen_field_with_date_plus_days(client):
+    file = SimpleUploadedFile("Bills.csv", csv_bytes("Bill,Bill date", "B1,2026-09-01"), "text/csv")
+    client.post(reverse("my_insights:upload"), {"files": [file]}, headers={"HX-Request": "true"})
+    from my_insights.workspace import SESSION_KEY, store
+
+    workspace = store.get(client.session.get(SESSION_KEY))
+    dataset = next(iter(workspace.datasets.values()))
+    with workspace.lock:
+        check = querying.check_formula(workspace.connection, dataset, "Due", "[Bill date] + 30")
+    assert check["ok"] and check["kind"] == "date" and check["examples"] == ["01-10-2026"]

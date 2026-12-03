@@ -43,13 +43,13 @@ def tile(client, board, tile_id, **params):
 def test_make_a_dashboard_from_home_and_see_it_listed(setup, client):
     workspace, _, board = setup
     assert board.name == "Monthly review"
-    home = client.get(HOME).content.decode()
-    assert "Monthly review" in home and url("dashboard", board.dashboard_id) in home
+    listed = client.get(url("dashboards")).content.decode()
+    assert "Monthly review" in listed and url("dashboard", board.dashboard_id) in listed
     response = client.post(url("dashboard_create"), {"name": ""})
     assert response.url == url("dashboard", 2) + "?edit=1"
     assert workspace.dashboards[2].name == "Dashboard 1"
     client.post(url("dashboard_create"), {"name": "monthly review"})  # taken
-    assert "Another dashboard is already called" in client.get(HOME).content.decode()
+    assert "Another dashboard is already called" in client.get(url("dashboards")).content.decode()
 
 
 def test_add_every_kind_of_tile_and_draw_them(setup, client):

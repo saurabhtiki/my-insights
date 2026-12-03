@@ -14,7 +14,7 @@ from django_datatable import CHOICE, DATE, NUMBER, Column, RowsTable, table_resp
 
 from . import playbook, rules
 from .ai_assist import AiError
-from .models import AuditEntry, PlaybookAction, Rule, Task, TaskItem
+from .models import AuditEntry, Flag, PlaybookAction, Rule, Task, TaskItem
 from .playbook import PlaybookError
 from .rule_views import NOTICE_KEY, _notice, _switched_on
 from .views import page_context
@@ -270,6 +270,7 @@ def tasks_page(request):
         expired,
         section="exceptions",
         sub="tasks",
+        open_flags=Flag.objects.filter(status=Flag.OPEN).count(),
         table=table,
         has_tasks=Task.objects.exists(),
         open_tasks=open_task_count(),

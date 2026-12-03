@@ -282,8 +282,8 @@ def test_local_ollama_allowed_by_default(ready, fake):
 def test_switched_off_hides_the_button_and_the_page(ready):
     with insights_settings(ALLOW_AI=False):
         assert ready.get(AI_PAGE).status_code == 404
-        assert "Ask AI" not in ready.get(reverse("my_insights:home")).content.decode()
-    assert "Ask AI" in ready.get(reverse("my_insights:home")).content.decode()
+        assert "Ask AI" not in ready.get(reverse("my_insights:queries")).content.decode()
+    assert "Ask AI" in ready.get(reverse("my_insights:queries")).content.decode()
 
 
 def test_no_data_sends_the_user_home(client):

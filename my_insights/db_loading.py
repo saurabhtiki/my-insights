@@ -25,6 +25,7 @@ from .loading import (
     _build_dataset,
     _excel_cell_text,
     quote_name,
+    sqlite_kind,
     write_raw,
 )
 from .workspace import Dataset, DbSource, DbTable, PendingDb, Workspace
@@ -137,6 +138,11 @@ class SqliteReader:
                     keys.append((table_name, column, ref_table, ref_column))
         return keys
 
+    def declared_kinds(self, table_name: str) -> dict[str, str]:
+        """Column → kind from the table's own types; used only when the table has no rows."""
+        pragma = f"PRAGMA table_info({quote_name(table_name)})"  # cid, name, type, ...
+        return {row[1]: sqlite_kind(row[2] or "") for row in self.connection.execute(pragma)}
+
     def _primary_key(self, table_name: str) -> str | None:
         """`REFERENCES customers` with no column means the primary key."""
         pragma = f"PRAGMA table_info({quote_name(table_name)})"
@@ -234,7 +240,8 @@ def _read_one(workspace: Workspace, reader, job: _Job) -> Dataset:
             raise UploadRejected("It has no columns.")
         rows = _numbered_rows(columns, batches, reader.too_many_hint)
         write_raw(workspace.connection, len(columns), rows)
-        return _build_dataset(workspace, job.name, job.label, excel_first_column=None)
+        declared = reader.declared_kinds(job.table) if job.table else {}
+        return _build_dataset(workspace, job.name, job.label, None, declared_kinds=declared)
     except reader.errors as error:
         logger.warning("Could not read %s: %s", job.label, error)
         raise UploadRejected(f"{job.what}: {reader.message(error)}") from error

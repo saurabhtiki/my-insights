@@ -31,6 +31,10 @@ class Rule(models.Model):
     settings = models.JSONField(default=dict)  # {"months": 3, "pct": 15}
     required_columns = models.JSONField(default=dict)  # {"Sales": ["Item", "Price"]}
     output_columns = models.JSONField(default=list)  # what the SQL returns: row_id … item
+    # A ready-made check (phase 12): its kind and filled-in form, so the rule opens as that
+    # form again. Blank for a rule written by the AI or by hand.
+    check_kind = models.CharField(max_length=30, blank=True)
+    check_form = models.JSONField(default=dict, blank=True)
     version = models.PositiveIntegerField(default=1)
     active = models.BooleanField(default=True)
     created_by = models.CharField(max_length=150, blank=True)
@@ -113,6 +117,8 @@ class Flag(models.Model):
     message = models.TextField(blank=True)
     details = models.TextField(blank=True)
     extra = models.JSONField(default=dict)  # any other columns the rule returns
+    # A copy of the whole flagged row (every column of the main dataset), refreshed each run
+    row_data = models.JSONField(default=dict, blank=True)
     status = models.CharField(max_length=10, choices=STATUSES, default=OPEN)
     waive_reason = models.TextField(blank=True)
     waived_by = models.CharField(max_length=150, blank=True)
@@ -216,3 +222,23 @@ class AuditEntry(models.Model):
 
     class Meta:
         ordering = ["-at", "-id"]
+
+
+class CompanyList(models.Model):
+    """A list the whole company shares (holidays, limits or keywords), typed one item per
+    line. Rules that use it read it again on every run (it becomes a small table)."""
+
+    HOLIDAYS, LIMITS, KEYWORDS = "holidays", "limits", "keywords"
+    KINDS = [(HOLIDAYS, "Holidays"), (LIMITS, "Limits"), (KEYWORDS, "Keywords")]
+
+    name = models.CharField(max_length=60, unique=True)
+    kind = models.CharField(max_length=20, choices=KINDS)
+    text = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.CharField(max_length=150, blank=True)
+
+    class Meta:
+        ordering = ["kind", "name"]
+
+    def __str__(self) -> str:
+        return self.name

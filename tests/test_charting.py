@@ -332,7 +332,7 @@ def test_save_a_chart_on_a_saved_query_then_remove_the_query(client):
     assert "Chart saved." in page and 'value="Branch bars"' in page and "follows query" in page
     assert chart_option(page)["series"]
 
-    home = client.get(reverse("my_insights:home")).content.decode()
+    home = client.get(reverse("my_insights:queries")).content.decode()
     assert "Branch bars" in home and "Its charts are removed too: “Branch bars”." in home
 
     clash = post(
@@ -364,8 +364,9 @@ def test_chart_from_a_dataset_keeps_its_own_query(client):
     assert chart.name == "Column: Sum of Amount by Branch"
     assert workspace.charts_of([dataset.dataset_id]) == [chart]
 
+    listed = client.get(reverse("my_insights:queries")).content.decode()
+    assert "New chart" in listed and chart.name in listed
     home = client.get(reverse("my_insights:home")).content.decode()
-    assert "New chart" in home and chart.name in home
     assert "Charts removed too" in home  # the dataset's remove question names it
 
     client.post(reverse("my_insights:dataset_remove", args=[dataset.dataset_id]))

@@ -1,0 +1,62 @@
+{% comment %}The Calculated fields popup of a dataset: the list (change / remove / + Add field), then the
+same formula box as the query screen. Swapped into #fields-modal; every change draws it again.{% endcomment %}
+<dialog id="fields-dialog" class="modal" x-data="fieldsPopup({{ formula.open|yesno:'true,false' }}, '{{ formula.mode }}')"
+        x-init="$el.showModal()" aria-label="Calculated fields of {{ dataset.name }}">
+  <div class="modal-box max-w-3xl space-y-4">
+    <div x-show="view === 'list'" class="space-y-4">
+      <div>
+        <h3 class="text-lg font-bold">ƒ Calculated fields of “{{ dataset.name }}”</h3>
+        <p class="text-sm text-base-content/70">A new column made from a formula, e.g. <code>Gross = [Basic] + [DA]</code>.
+          Every query and check on this dataset can use it, like a column of the file.</p>
+      </div>
+      {% if notice %}<div role="status" class="alert alert-success alert-soft py-2 text-sm">{{ notice }}</div>{% endif %}
+      {% if calculated %}
+      <ul class="divide-y divide-base-300 rounded-box border border-base-300" aria-label="Calculated fields">
+        {% for f in calculated %}
+        <li class="flex items-center gap-2 px-3 py-2">
+          <div class="min-w-0 flex-1">
+            <p class="flex items-center gap-2 font-medium">
+              <span class="truncate">{{ f.info.name }}</span>
+              {% if f.values_only %}
+              <span class="badge badge-ghost badge-xs shrink-0" title="Worked out on each group's totals, after grouping. Used in a query's Values only (checks can't use it).">per group</span>
+              {% else %}
+              <span class="badge badge-primary badge-soft badge-xs shrink-0" title="Worked out on each row. Queries and checks can use it like a column.">per row</span>
+              {% endif %}
+            </p>
+            <p class="truncate font-mono text-xs text-base-content/70" title="{{ f.info.name }} = {{ f.info.formula }}">= {{ f.info.formula }}</p>
+            {% if f.info.error %}<p class="text-xs text-error">✗ {{ f.info.error }}</p>{% endif %}
+          </div>
+          <button type="button" class="btn btn-ghost btn-xs btn-square" title="Change this calculated field" aria-label="Change {{ f.info.name }}"
+                  data-name="{{ f.info.name }}" data-formula="{{ f.info.formula }}" {% if f.values_only %}data-total="1"{% endif %}
+                  @click="openFormula($el.dataset.name, $el.dataset.formula, $el.dataset.name, !!$el.dataset.total)">✎</button>
+          <button type="button" class="btn btn-ghost btn-xs btn-square text-error" title="Remove this calculated field" aria-label="Remove {{ f.info.name }}"
+                  hx-post="{% url 'my_insights:dataset_fields' dataset.dataset_id %}" name="action" value="remove_formula:{{ f.info.name }}"
+                  hx-confirm="{{ f.remove_confirm }}" hx-target="#fields-modal" hx-swap="innerHTML">✕</button>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="rounded-box border border-dashed border-base-300 p-4 text-center text-sm text-base-content/70">
+        No calculated fields yet. Press <b>+ Add field</b>, e.g. <code>Total = [Amount] + [Tax]</code>.</p>
+      {% endif %}
+      <div class="modal-action">
+        <form method="dialog"><button class="btn btn-ghost" title="Close this box">Close</button></form>
+        <button type="button" class="btn btn-primary" @click="newFormula()"
+                title="Make a new field from a formula, e.g. Gross = [Basic] + [DA]">+ Add field</button>
+      </div>
+    </div>
+
+    <div x-show="view === 'edit'" x-cloak class="space-y-4">
+      <h3 class="text-lg font-bold">Calculated field</h3>
+      {% include "my_insights/partials/formula_box.html" %}
+      <div class="modal-action">
+        <button type="button" class="btn btn-ghost" @click="view = 'list'" title="Back to the list, without saving">Back</button>
+        <button type="button" class="btn btn-primary" name="action" value="save_formula"
+                hx-post="{% url 'my_insights:dataset_fields' dataset.dataset_id %}" hx-include="#formula-box"
+                hx-target="#fields-modal" hx-swap="innerHTML" title="Add the field to {{ dataset.name }}; every query and check on it can use it">Save field</button>
+      </div>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+{% include "my_insights/partials/fields_count.html" with oob=True %}

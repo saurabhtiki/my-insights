@@ -8,12 +8,11 @@ import copy
 import logging
 import re
 
-from django.shortcuts import redirect
 from django.views.decorators.http import require_POST
 
 from . import charting
 from .querying import MAX_NAME_LENGTH
-from .views import panel_response
+from .views import removed_response
 from .workspace import ChartSpec, SavedChart, ValueStyle, current_workspace
 
 logger = logging.getLogger(__name__)
@@ -200,6 +199,4 @@ def chart_remove(request, chart_id: int):
             removed = workspace.charts.pop(chart_id, None)
         if removed is not None:
             logger.info("Chart %s removed", chart_id)
-    if request.headers.get("HX-Request") == "true" and request.POST.get("from") == "home":
-        return panel_response(request, workspace)
-    return redirect("my_insights:home")
+    return removed_response(request, workspace)

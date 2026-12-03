@@ -566,10 +566,11 @@ def _row_condition(item, info: FieldInfo, today: date, plan: QueryPlan):
         if not values:
             plan.notes.append(f"Filter on {item.column}: tick at least one value.")
             return None
+        # case does not matter: "sales" matches "Sales"
         picked = [value for value in values if value != BLANK]
         blank = BLANK in values
-        marks = ", ".join("?" for _ in picked)
-        text = f"CAST({sql} AS VARCHAR)"
+        marks = ", ".join("lower(?)" for _ in picked)
+        text = f"lower(CAST({sql} AS VARCHAR))"
         if op == "in":
             parts = [f"{text} IN ({marks})"] if picked else []
             parts += [f"{sql} IS NULL"] if blank else []

@@ -147,7 +147,7 @@ def test_removing_the_query_removes_its_dataset_and_what_is_built_on_it(client):
         values="v1",
         v1_column="Sum of Amount",
     )
-    home = client.get(reverse("my_insights:home")).content.decode()
+    home = client.get(reverse("my_insights:queries")).content.decode()
     assert "The dataset “By item (result)” made from it goes too." in home
     assert "Saved queries removed too: “On items”." in home
 

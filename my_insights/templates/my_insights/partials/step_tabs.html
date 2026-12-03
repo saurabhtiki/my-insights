@@ -1,0 +1,25 @@
+{% comment %}The numbered step tabs at the top of every page (Data → Link → … → Exceptions), with counts.
+A locked step shows why on hover. Also sent out-of-band (oob) after an upload, so counts update.{% endcomment %}
+<nav id="step-tabs" class="mb-4 flex flex-wrap items-center justify-between gap-2"{% if oob %} hx-swap-oob="true"{% endif %} aria-label="My Insights steps">
+  <div class="max-w-full overflow-x-auto pb-1">
+    <div role="tablist" class="tabs tabs-box tabs-sm flex-nowrap">
+      {% for tab in nav_steps %}
+      {% if tab.locked %}
+      <span role="tab" aria-disabled="true" class="tab tab-disabled whitespace-nowrap" title="{{ tab.locked }}">
+        <span class="inline-flex items-center gap-1"><span class="badge badge-xs badge-ghost">{{ tab.number }}</span>{{ tab.label }}</span>
+      </span>
+      {% else %}
+      <a role="tab" href="{{ tab.url }}" class="tab whitespace-nowrap {% if tab.active %}tab-active{% endif %}"
+         {% if tab.active %}aria-selected="true"{% endif %} title="{{ tab.tip }}">
+        <span class="inline-flex items-center gap-1"><span class="badge badge-xs {% if tab.active %}badge-primary{% else %}badge-ghost{% endif %}">{{ tab.number }}</span>{{ tab.label }}
+        {% if tab.count %}{% if tab.key == 'exceptions' %}<span class="badge badge-xs badge-error badge-soft">{{ tab.count }} task{{ tab.count|pluralize }}</span>
+        {% else %}<span class="text-xs opacity-60 tabular-nums">({{ tab.count }})</span>{% endif %}{% endif %}</span>
+      </a>
+      {% endif %}
+      {% endfor %}
+    </div>
+  </div>
+  {% if nav_next %}
+  <a href="{{ nav_next.url }}" class="btn btn-ghost btn-xs" title="The usual next step: {{ nav_next.tip }}">Next: {{ nav_next.label }} →</a>
+  {% endif %}
+</nav>

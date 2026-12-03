@@ -1,0 +1,48 @@
+{% comment %}The calculated-field box (name, Per row / Per group, chips, formula, IF / SWITCH builders).
+Used by the query screen's popup and by the dataset's Calculated fields popup. Needs an Alpine
+parent with formulaBox() (formula_script.html) and the context from query_views._formula_context.{% endcomment %}
+<div id="formula-box" class="space-y-4">
+    <input type="hidden" name="dataset" value="{{ dataset.dataset_id }}">
+    <input type="hidden" name="formula_original" x-ref="forig" value="{{ formula.original }}">
+
+    <fieldset class="fieldset py-0">
+      <legend class="fieldset-legend">Name</legend>
+      <input name="formula_name" x-ref="fname" value="{{ formula.name }}" maxlength="60" placeholder="e.g. Profit" class="input w-full sm:w-80"
+             title="How the new field is called in the field list">
+    </fieldset>
+
+    {% comment %}Per row / Per group: only the chips that work for the choice are shown, and the
+    check says if the formula doesn't match it.{% endcomment %}
+    <fieldset class="fieldset py-0">
+      <legend class="fieldset-legend">Work it out</legend>
+      <div class="join" role="radiogroup" aria-label="Work it out">
+        <input type="radio" name="formula_mode" value="row" x-model="formulaMode" @change="recheckFormula()"
+               class="join-item btn btn-sm" aria-label="Per row"
+               title="On each row, before grouping. e.g. Total Salary = [Basic] + [DA] for each person. Can go in Group by, Values and Filters">
+        <input type="radio" name="formula_mode" value="group" x-model="formulaMode" @change="recheckFormula()"
+               class="join-item btn btn-sm" aria-label="Per group (after grouping)"
+               title="After grouping, on each group's totals. e.g. DA % = SUM([DA]) / SUM([Basic]) * 100 for each department. Values only">
+      </div>
+      <p class="text-xs text-base-content/70" x-show="formulaMode === 'row'">
+        On each row. e.g. <code>[Basic] + [DA]</code> → Total Salary of each person. Put it in Values as Sum to get it per department.</p>
+      <p class="text-xs text-base-content/70" x-show="formulaMode === 'group'" x-cloak>
+        On each group's totals. e.g. <code>SUM([DA]) / SUM([Basic]) * 100</code> → DA % for each department. Best for % and ratios. Values only.</p>
+    </fieldset>
+
+    {% include "my_insights/partials/formula_chips.html" %}
+
+    <fieldset class="fieldset py-0">
+      <legend class="fieldset-legend">Formula</legend>
+      <textarea name="formula_text" x-ref="ftext" rows="3" spellcheck="false" class="textarea w-full font-mono"
+                :placeholder="formulaMode === 'group' ? 'e.g. SUM([DA]) / SUM([Basic]) * 100' : 'e.g. [Basic] + [DA]   or   IF([Qty] > 10, &quot;Bulk&quot;, &quot;Small&quot;)'"
+                hx-post="{% url 'my_insights:formula_check' %}" hx-trigger="input changed delay:400ms, check-now"
+                hx-include="#formula-box" hx-target="#formula-check" hx-sync="this:replace"
+                title="Fields go in [brackets], text in &quot;quotes&quot;">{{ formula.text }}</textarea>
+      <div id="formula-check" class="min-h-5">
+        {% if formula.problem %}<p class="text-sm text-error">✗ {{ formula.problem }}</p>{% endif %}
+      </div>
+    </fieldset>
+
+    {% include "my_insights/partials/formula_builders.html" %}
+
+</div>

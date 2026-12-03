@@ -72,5 +72,7 @@
   {% if allow_db_connect %}{% include "my_insights/partials/db_form.html" %}{% endif %}
   </div>
 
-  {% include "my_insights/partials/workspace_panel.html" %}</div>
+  {% include "my_insights/partials/workspace_panel.html" %}
+  <div id="fields-modal"></div></div>
+{% include "my_insights/partials/formula_script.html" %}
 {% endblock %}

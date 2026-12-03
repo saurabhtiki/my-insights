@@ -56,7 +56,7 @@ def ai_page(request):
     with workspace.lock:
         hint = _hint(request.GET, workspace)
         context = page_context(
-            request, workspace, False, **_ai_context(workspace, hint=hint, question="")
+            request, workspace, False, step="query", **_ai_context(workspace, hint=hint, question="")
         )
     return render(request, "my_insights/ai.html", context)
 

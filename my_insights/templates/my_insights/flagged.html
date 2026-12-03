@@ -1,0 +1,20 @@
+{% extends base_template %}
+{% block title %}Flagged rows{% endblock %}
+{% block content %}
+{% include "my_insights/partials/idle_script.html" %}
+<div class="space-y-6">
+  {% with heading="Exceptions & Flags" subheading="Every flagged row from every rule, most severe first. Open a rule to waive rows or make a task." %}
+    {% include "my_insights/partials/top_bar.html" %}
+  {% endwith %}
+  {% include "my_insights/partials/exceptions_tabs.html" %}
+
+  <section class="card card-border bg-base-100" aria-labelledby="flagged-heading">
+    <div class="card-body gap-3 p-4">
+      <h2 id="flagged-heading" class="card-title text-base">Flagged rows</h2>
+      <p class="text-sm text-base-content/70">Open and waived rows. Fixed rows clear by themselves on the next run. Click a rule name to see the whole row, waive it, or make a task.</p>
+      {% include "my_insights/partials/all_flagged_table.html" %}
+    </div>
+  </section>
+  {% include "my_insights/partials/idle_watch.html" %}
+</div>
+{% endblock %}

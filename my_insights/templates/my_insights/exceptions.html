@@ -13,17 +13,19 @@
 
   <div class="flex flex-wrap items-center gap-2">
     {% if datasets %}
-    <a href="{% url 'my_insights:rule_new' %}" class="btn btn-primary btn-sm"
-       title="Describe an exception in plain words, e.g. “sale price more than 15% below the item's 3-month average”">✨ New rule</a>
+    <a href="{% url 'my_insights:rule_check_pick' %}" class="btn btn-primary btn-sm"
+       title="Pick a ready-made check and fill in a small form (no AI needed), or describe it in plain words for the AI">🚩 New rule</a>
     <form method="post" action="{% url 'my_insights:rules_run_all' %}">
       {% csrf_token %}
       <button class="btn btn-sm" title="Run every active rule whose data is loaded now. No AI is used.">▶ Run all</button>
     </form>
     {% else %}
     <div role="alert" class="alert alert-soft alert-warning py-2 text-sm">
-      <span>Load data first (on the <a class="link" href="{% url 'my_insights:home' %}">Dashboards</a> tab). Rules run on loaded data, matched by dataset name.</span>
+      <span>Load data first (step <a class="link" href="{% url 'my_insights:home' %}">1 Data</a>). Rules run on loaded data, matched by dataset name.</span>
     </div>
     {% endif %}
+    <a href="{% url 'my_insights:company_lists' %}" class="btn btn-sm btn-ghost ml-auto"
+       title="Holidays, limits and keywords that all rules share, e.g. Cash limit = 20,000">📋 Company lists</a>
   </div>
 
   <section class="card card-border bg-base-100" aria-labelledby="rules-heading">

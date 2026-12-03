@@ -144,10 +144,10 @@ def test_fields_are_merged_by_name_first_dataset_sets_the_type(board):
 def test_a_global_filter_applies_to_tiles_with_that_field(board):
     workspace, board = board
     board.filters = [FilterItem("f1", "Branch", "", "in", ["MUM"])]
-    assert branches(draw(workspace, board, 1)) == ["MUM"]
-    assert draw(workspace, board, 2).kpi_value == "₹ 300"
+    assert branches(draw(workspace, board, 1)) == ["MUM", "mum"]  # case does not matter
+    assert draw(workspace, board, 2).kpi_value == "₹ 370"
     chart = draw(workspace, board, 0)
-    assert [s["_series"] for s in chart.option["series"]] == ["MUM"]
+    assert [s["_series"] for s in chart.option["series"]] == ["MUM", "mum"]
     names = draw(workspace, board, 3)  # the Items data has no Branch
     assert names.skipped == ["Not filtered by Branch (no such field)"]
     assert len(names.result.rows) == 3

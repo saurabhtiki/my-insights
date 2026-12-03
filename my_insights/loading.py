@@ -300,8 +300,14 @@ def _too_many_rows_message(max_rows: int) -> str:
 
 
 def _build_dataset(
-    workspace: Workspace, name: str, source_label: str, excel_first_column: int | None
+    workspace: Workspace,
+    name: str,
+    source_label: str,
+    excel_first_column: int | None,
+    declared_kinds: dict[str, str] | None = None,
 ) -> Dataset:
+    """`declared_kinds` (column → kind) is given for a database table: then a table with no
+    rows is allowed, and its column types come from the database (nothing to check)."""
     connection = workspace.connection
     raw_columns = [column for column in connection.table(RAW_TABLE).columns if column != "row_no"]
     cleaned = [_clean(column) for column in raw_columns]
@@ -319,7 +325,7 @@ def _build_dataset(
     row_count = connection.execute(
         f"SELECT count(*) FROM {RAW_TABLE} WHERE {data_rows}"
     ).fetchall()[0][0]
-    if row_count == 0:
+    if row_count == 0 and declared_kinds is None:
         raise UploadRejected("The file has a header row but no data rows below it.")
     max_rows = conf.get("MAX_ROWS")
     if row_count > max_rows:
@@ -332,9 +338,14 @@ def _build_dataset(
     profiles, select_parts = [], []
     for position in kept:
         column_name = header_names[position]
-        profile, cast_sql = _decide_type(
-            connection, column_name, cleaned[position], stats[position], row_count, data_rows
-        )
+        if row_count == 0:
+            profile, cast_sql = _declared_type(
+                column_name, cleaned[position], (declared_kinds or {}).get(column_name)
+            )
+        else:
+            profile, cast_sql = _decide_type(
+                connection, column_name, cleaned[position], stats[position], row_count, data_rows
+            )
         profiles.append(profile)
         select_parts.append(f"{cast_sql} AS {quote_name(column_name)}")
 
@@ -533,6 +544,44 @@ def _decide_type(
             "so the column is kept as text."
         )
     return profile, value
+
+
+EMPTY_CASTS = {
+    "integer": "BIGINT",
+    "number": "DOUBLE",
+    "boolean": "BOOLEAN",
+    "date": "DATE",
+    "datetime": "TIMESTAMP",
+}
+
+
+def _declared_type(column_name: str, value: str, kind: str | None):
+    """Profile and SQL for a column of a table with no rows: the database's own type."""
+    if kind not in EMPTY_CASTS:
+        note = "The table has no rows and the database gives no type, so it is shown as text."
+        return ColumnProfile(name=column_name, kind="text", blanks=0, note=note), value
+    note = "The table has no rows, so this type is the one the database gives."
+    profile = ColumnProfile(name=column_name, kind=kind, blanks=0, note=note)
+    return profile, f"CAST({value} AS {EMPTY_CASTS[kind]})"
+
+
+def sqlite_kind(declared: str) -> str:
+    """A SQLite column type as a kind, by SQLite's own name rules
+    (e.g. "INTEGER" → integer, "varchar(30)" → text, "datetime" → datetime)."""
+    declared = declared.upper()
+    if "INT" in declared:
+        return "integer"
+    if "BOOL" in declared:
+        return "boolean"
+    if "DATETIME" in declared or "TIMESTAMP" in declared:
+        return "datetime"
+    if "DATE" in declared:
+        return "date"
+    if "CHAR" in declared or "CLOB" in declared or "TEXT" in declared or "BLOB" in declared:
+        return "text"
+    if any(word in declared for word in ("REAL", "FLOA", "DOUB", "DEC", "NUMERIC")):
+        return "number"
+    return "text"
 
 
 def _misfit_examples(connection, value, kind, date_format, data_rows) -> list[str]:

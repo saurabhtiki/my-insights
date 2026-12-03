@@ -1,0 +1,82 @@
+{% extends base_template %}
+{% block title %}Query & Charts · My Insights{% endblock %}
+{% block content %}
+{% include "my_insights/partials/idle_script.html" %}
+<div class="space-y-6" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+  {% with heading="Query & Charts" subheading="Ask questions of your data and draw them, e.g. Sum of Amount by Month as columns. Save them to put on a dashboard." %}
+    {% include "my_insights/partials/top_bar.html" %}
+  {% endwith %}
+
+  <section class="card card-border bg-base-100" x-data="{ dataset: '{{ datasets.0.dataset_id }}' }" aria-labelledby="new-heading">
+    <div class="card-body gap-3 p-4">
+      <h2 id="new-heading" class="card-title text-base">Start something new</h2>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="select select-sm w-60" title="The data the new query or chart starts from. You can add linked data inside.">
+          <span class="label">Data</span>
+          <select x-model="dataset" aria-label="Dataset to start from">
+            {% for dataset in datasets %}<option value="{{ dataset.dataset_id }}">{{ dataset.name }}</option>{% endfor %}
+          </select>
+        </label>
+        <a :href="'{% url 'my_insights:query' %}?dataset=' + dataset" class="btn btn-sm btn-primary"
+           title="Build a question by picking fields, e.g. Sum of Amount by Month. No SQL needed.">▤ New query</a>
+        <a :href="'{% url 'my_insights:query' %}?dataset=' + dataset + '&tab=chart'" class="btn btn-sm btn-primary btn-soft"
+           title="Draw a chart of this data, e.g. Sum of Amount by Month as columns">📊 New chart</a>
+        <a :href="'{% url 'my_insights:query_sql' %}?dataset=' + dataset" class="btn btn-sm btn-primary btn-soft"
+           title="Write the question yourself in SQL. Read-only: your data can't change.">New SQL query</a>
+        {% if allow_ai %}
+        <a :href="'{% url 'my_insights:ai' %}?dataset=' + dataset" class="btn btn-sm btn-secondary btn-soft"
+           title="Ask in plain words, e.g. “monthly sales by branch”. The AI writes the SQL and you check the answer.">✨ Ask AI</a>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  <div class="grid gap-4 lg:grid-cols-2">
+    <section class="card card-border bg-base-100" aria-labelledby="queries-heading">
+      <div class="card-body gap-2 p-4">
+        <h2 id="queries-heading" class="card-title text-base">▤ Saved queries <span class="badge badge-ghost badge-sm">{{ query_rows|length }}</span></h2>
+        {% if query_rows %}
+        <ul class="divide-y divide-base-300 text-sm">
+          {% for row in query_rows %}{% with saved=row.query %}
+          <li class="flex items-center gap-2 py-1.5">
+            <a href="{% url 'my_insights:query' %}?open={{ saved.query_id }}" class="link link-hover min-w-0 flex-1 truncate" title="Open this saved query">{{ saved.name }}</a>
+            {% if row.data %}<span class="badge badge-ghost badge-xs max-w-32 truncate" title="Reads the data: {{ row.data }}">{{ row.data }}</span>{% endif %}
+            {% if saved.spec.sql %}<span class="badge badge-neutral badge-xs" title="Written in SQL">SQL</span>{% endif %}
+            <button type="button" class="btn btn-ghost btn-xs btn-square text-error" aria-label="Remove {{ saved.name }}"
+                    hx-post="{% url 'my_insights:query_remove' saved.query_id %}" hx-vals='{"from": "query"}'
+                    hx-confirm="{{ row.remove_confirm }}" title="Remove this saved query (and its charts)">✕</button>
+          </li>
+          {% endwith %}{% endfor %}
+        </ul>
+        {% else %}
+        <p class="text-sm text-base-content/60">None yet. Click <b>New query</b> above, then <b>Save</b>.</p>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="card card-border bg-base-100" aria-labelledby="charts-heading">
+      <div class="card-body gap-2 p-4">
+        <h2 id="charts-heading" class="card-title text-base">📊 Saved charts <span class="badge badge-ghost badge-sm">{{ chart_rows|length }}</span></h2>
+        {% if chart_rows %}
+        <ul class="divide-y divide-base-300 text-sm">
+          {% for row in chart_rows %}{% with saved=row.chart %}
+          <li class="flex items-center gap-2 py-1.5">
+            <a href="{% url 'my_insights:query' %}?chart={{ saved.chart_id }}" class="link link-hover min-w-0 flex-1 truncate"
+               title="Open this chart{% if row.query %} (follows the query “{{ row.query.name }}”){% else %} (keeps its own query){% endif %}">{{ saved.name }}</a>
+            {% if row.data %}<span class="badge badge-ghost badge-xs max-w-32 truncate" title="Reads the data: {{ row.data }}">{{ row.data }}</span>{% endif %}
+            {% if row.problem %}<span class="badge badge-warning badge-soft badge-xs cursor-help" title="{{ row.problem }} Open the chart to fix it.">check</span>{% endif %}
+            <button type="button" class="btn btn-ghost btn-xs btn-square text-error" aria-label="Remove {{ saved.name }}"
+                    hx-post="{% url 'my_insights:chart_remove' saved.chart_id %}" hx-vals='{"from": "query"}'
+                    hx-confirm="Remove the chart “{{ saved.name }}”?" title="Remove this chart">✕</button>
+          </li>
+          {% endwith %}{% endfor %}
+        </ul>
+        {% else %}
+        <p class="text-sm text-base-content/60">None yet. Click <b>New chart</b> above, then <b>Save</b>.</p>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+  {% include "my_insights/partials/idle_watch.html" %}
+</div>
+{% endblock %}

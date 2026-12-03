@@ -201,7 +201,7 @@ def test_hand_sql_runs_saves_and_reopens_without_ai(client, loaded):
     assert redirect.status_code == 302 and redirect.url.startswith(SQL_URL)
     page = html.unescape(client.get(redirect.url).content.decode())
     assert "Save changes" in page and BY_BRANCH in page
-    home = client.get(reverse("my_insights:home")).content.decode()
+    home = client.get(reverse("my_insights:queries")).content.decode()
     assert "SQL query 1" in home and ">SQL<" in home
 
 
@@ -385,6 +385,15 @@ def test_sorting_after_another_query_ran_does_not_crash(client, loaded):
     loaded.query_result_cache = None  # another tab ran a query since
     table = client.get(reverse("my_insights:query_table", args=[draft]) + "?sort=s1", headers=HTMX)
     assert table.status_code == 200 and "Pune" in table.content.decode()
+
+
+def test_sort_click_on_the_sql_screen_keeps_every_column(client, loaded):
+    # The table's sort links are "?draft=…&sort=…" on the SQL screen's own address.
+    page = html.unescape(post(client, "SELECT * FROM Sales").content.decode())
+    link = re.search(r'hx-get="(\?draft=\w+&sort=s0)"', page).group(1)
+    table = client.get(SQL_URL + link, headers=HTMX).content.decode()
+    assert table.count("<th") == page.count("<th") and table.count("<td") == 20
+    assert "Mumbai" in table and "LIMIT" not in table  # the sorted result, not a fresh page
 
 
 def test_a_builder_query_is_never_turned_into_sql(client, loaded):

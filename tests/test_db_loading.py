@@ -121,11 +121,43 @@ def test_nothing_ticked_keeps_the_pick_list(workspace):
     assert pending.token in workspace.pending_databases
 
 
+EMPTY_TABLE = """
+CREATE TABLE user_groups (
+    id INTEGER PRIMARY KEY, user_id bigint, joined datetime, born date, active bool,
+    score decimal(5, 2), label varchar(30), extra);
+"""
+
+
+def test_empty_table_loads_with_its_database_types(workspace):
+    pending = opened(workspace, SHOP + EMPTY_TABLE)
+    customers, groups = load_tables(workspace, pending.token, ["customers", "user_groups"])
+    assert customers.row_count == 2 and groups.row_count == 0
+    assert {c.name: c.kind for c in groups.columns} == {
+        "id": "integer",
+        "user_id": "integer",
+        "joined": "datetime",
+        "born": "date",
+        "active": "boolean",
+        "score": "number",
+        "label": "text",
+        "extra": "text",
+    }
+    assert all("no rows" in c.note for c in groups.columns)
+    assert workspace.connection.execute(f"SELECT * FROM {groups.table_name}").fetchall() == []
+
+
+def test_header_only_csv_is_still_refused(client):
+    file = SimpleUploadedFile("header.csv", csv_bytes("A,B"), "text/csv")
+    assert "no data rows" in upload(client, file).content.decode()
+
+
 def test_all_or_nothing(workspace):
-    script = SHOP + "CREATE TABLE empty_one (a INTEGER);"
-    pending = opened(workspace, script)
-    with pytest.raises(UploadRejected, match="Table “empty_one”: .*no data rows"):
-        load_tables(workspace, pending.token, ["customers", "empty_one"])
+    pending = opened(workspace)  # customers (3 columns) loads, then orders (5) is refused
+    with (
+        insights_settings(MAX_COLUMNS=3),
+        pytest.raises(UploadRejected, match="Table “orders”: .*limit is 3"),
+    ):
+        load_tables(workspace, pending.token, ["customers", "orders"])
     assert workspace.datasets == {}
     assert pending.token in workspace.pending_databases  # untick and try again
     load_tables(workspace, pending.token, ["customers"])
@@ -197,6 +229,26 @@ def test_mixed_upload_then_import_and_cancel(client):
     [token] = workspace.pending_databases
     client.post(reverse("my_insights:db_cancel", kwargs={"token": token}))
     assert workspace.pending_databases == {} and len(workspace.datasets) == 3
+
+
+def test_pages_open_with_an_empty_table(client):
+    upload(client, SimpleUploadedFile("shop.db", sqlite_bytes(SHOP + EMPTY_TABLE), "x/y"))
+    workspace = store.get(client.session.get(SESSION_KEY))
+    [token] = workspace.pending_databases
+    url = reverse("my_insights:db_import", kwargs={"token": token})
+    text = client.post(url, {"tables": ["orders", "user_groups"]}, headers={"HX-Request": "true"})
+    assert "shop – user_groups (0 rows)" in text.content.decode()
+    groups = next(d for d in workspace.datasets.values() if d.row_count == 0)
+    for page in [
+        reverse("my_insights:home"),
+        reverse("my_insights:dataset", kwargs={"dataset_id": groups.dataset_id}),
+        reverse("my_insights:link"),
+        reverse("my_insights:link_suggestions"),
+        reverse("my_insights:query") + f"?dataset={groups.dataset_id}",
+        reverse("my_insights:exceptions"),
+        reverse("my_insights:ai"),
+    ]:
+        assert client.get(page).status_code == 200, page
 
 
 def test_import_after_the_file_is_gone(client):

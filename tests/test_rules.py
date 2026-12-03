@@ -4,6 +4,9 @@ runs on load with no AI, clearing, waiving, needs attention, keys and the Flagge
 import html
 import json
 import logging
+import threading
+from datetime import date, datetime
+from types import SimpleNamespace
 
 import duckdb
 import pytest
@@ -14,6 +17,7 @@ from django.urls import reverse
 from my_insights import rules, sql_check
 from my_insights.models import AuditEntry, DatasetKey, Flag, Rule, RuleRun
 from my_insights.sql_check import SqlRefused
+from my_insights.views import row_data_cells, row_data_columns
 from my_insights.workspace import SESSION_KEY, store
 from tests.conftest import csv_bytes, insights_settings
 from tests.test_ai_assist import KEY, FakeAi, chat_reply
@@ -182,7 +186,7 @@ def test_slow_sql_is_stopped(connection):
 
 def test_tab_and_pages(ready):
     home = ready.get(reverse("my_insights:home"))
-    assert "Exceptions &amp; Flags" in home.content.decode()
+    assert EXCEPTIONS in home.content.decode()  # the Exceptions step tab
     response = ready.get(EXCEPTIONS)
     assert response.status_code == 200
     assert "No rules yet" in page(response)
@@ -598,3 +602,145 @@ def test_problems_and_notices_are_logged(ready, caplog):
     url = reverse("my_insights:rule_settings", args=["gone"])
     ready.post(url, {"months": "3"}, headers=HTMX)
     assert "Rule editor problem: This draft is no longer in memory" in caplog.text
+
+
+# ---------- 12d: a flag keeps its whole row; flagged tables show every column ----------
+
+
+def test_flag_keeps_a_copy_of_the_whole_row(ready):
+    make_rule(ready)
+    flag = Flag.objects.get()
+    assert list(flag.row_data) == ["Invoice no", "Date", "Item", "Price", "Customer"]
+    assert flag.row_data["Invoice no"] == "INV-4" and flag.row_data["Customer"] == "Beta"
+    assert flag.row_data["Price"] == 80  # a number stays a number, so it sorts as one
+    assert flag.row_data["Date"] == "2026-04-10"  # ISO, so it sorts as a date
+
+
+def test_both_tables_show_the_row_and_only_from_the_copy(ready):
+    rule = make_rule(ready)
+    detail_url = reverse("my_insights:rule_detail", args=[rule.pk])
+    flagged_url = (
+        reverse("my_insights:dataset", args=[dataset_id(ready, "sales")]) + "?view=flagged"
+    )
+    for url in (detail_url, flagged_url):
+        shown = page(ready.get(url))
+        assert "INV-4" in shown and "10-04-2026" in shown  # the date shows as dd-mm-yyyy
+    Flag.objects.update(row_data={})  # a flag made before 12d: no copy, still shows
+    for url in (detail_url, flagged_url):
+        shown = page(ready.get(url))
+        assert "Price 80 vs 3-month average 100" in shown
+        assert "INV-4" not in shown and "10-04-2026" not in shown
+
+
+def test_copy_is_kept_as_flagged_not_refreshed(ready):
+    make_rule(ready)
+    changed = [
+        line.replace("INV-4,2026-04-10,A,80,Beta", "INV-4,2026-04-10,A,80,Gamma") for line in SALES
+    ]
+    upload(Client(), "sales.csv", changed)  # still flagged, but a value changed
+    assert Flag.objects.get().row_data["Customer"] == "Beta"
+    fixed = [
+        line.replace("INV-4,2026-04-10,A,80,Beta", "INV-4,2026-04-10,A,99,Beta") for line in SALES
+    ]
+    upload(Client(), "sales.csv", fixed)  # cleared …
+    upload(Client(), "sales.csv", changed)  # … and flagged again: a fresh copy
+    flag = Flag.objects.get()
+    assert flag.status == Flag.OPEN and flag.row_data["Customer"] == "Gamma"
+
+
+def test_old_flag_gets_its_copy_on_the_next_run(ready):
+    rule = make_rule(ready)
+    Flag.objects.update(row_data={})
+    rules.run_rule(workspace_of(ready), rule, "anonymous")
+    assert Flag.objects.get().row_data["Invoice no"] == "INV-4"
+
+
+def test_copy_that_cant_be_read_still_saves_flags(ready, monkeypatch):
+    rule = make_rule(ready)
+    Flag.objects.all().delete()
+    monkeypatch.setattr(rules, "row_copies", lambda *args: {})
+    rules.run_rule(workspace_of(ready), rule, "anonymous")
+    flag = Flag.objects.get()
+    assert flag.status == Flag.OPEN and flag.row_data == {}
+
+
+def test_preview_shows_the_whole_row(ready, fake):
+    shown = page(ask(ready))
+    assert "INV-4" in shown and "Beta" in shown and "10-04-2026" in shown
+    preview = workspace_of(ready).rule_drafts[draft_key(ready)].preview
+    assert preview.shown_columns[:3] == ["row_id", "message", "Invoice no"]
+    assert "Invoice no" not in preview.columns  # the rule's own output is unchanged
+    save(ready)
+    assert "Invoice no" not in Rule.objects.get().output_columns
+    upload(ready, "cash.csv", CASH)
+    fake.reply = chat_reply(CASH_ANSWER)  # a group rule: only its own columns
+    ready.post(ASK, {"main": str(dataset_id(ready, "cash")), "text": "negative cash"}, headers=HTMX)
+    preview = list(workspace_of(ready).rule_drafts.values())[-1].preview
+    assert preview.flagged and preview.shown_columns == preview.columns
+
+
+def test_group_rule_gets_no_row_copy(ready, fake):
+    upload(ready, "cash.csv", CASH)
+    fake.reply = chat_reply(CASH_ANSWER)  # row_id is the account, not "_row_key"
+    ready.post(ASK, {"main": str(dataset_id(ready, "cash")), "text": "negative cash"}, headers=HTMX)
+    save(ready, name="Negative cash")
+    assert Flag.objects.get().row_data == {}
+
+
+@pytest.mark.parametrize(
+    ("sql", "rows"),
+    [
+        (PRICE_SQL, True),
+        ('SELECT s._row_key AS row_id FROM "sales" s', True),
+        ('SELECT "_row_key" as "row_id" FROM "sales"', True),
+        (CASH_ANSWER["sql"], False),
+        ("SELECT __k AS row_id FROM __t", False),
+        ("SELECT _row_key AS row_id_old, __k AS row_id FROM __t", False),
+    ],
+)
+def test_flags_single_rows(sql, rows):
+    assert rules.flags_single_rows(sql) is rows
+
+
+def test_row_copies_of_a_combined_dataset():
+    connection = duckdb.connect()
+    connection.execute(
+        "CREATE VIEW joined AS SELECT * FROM (VALUES ('a', 1), ('b', 2)) t(Name, Qty)"
+    )
+    dataset = SimpleNamespace(
+        name="joined",
+        table_name="joined",
+        link=object(),  # a combined dataset: its key is a row number
+        columns=[SimpleNamespace(name="Name"), SimpleNamespace(name="Qty")],
+    )
+    workspace = SimpleNamespace(lock=threading.RLock(), connection=connection)
+    copies = rules.row_copies(workspace, dataset, ["1", "2"])
+    assert sorted(copy["Name"] for copy in copies.values()) == ["a", "b"]
+
+
+def test_columns_kinds_and_clashing_names():
+    flags = [
+        SimpleNamespace(row_data={"status": "paid", "Amount": 10, "On": "2026-03-02"}),
+        SimpleNamespace(
+            row_data={
+                "status": "due",
+                "Amount": None,
+                "On": "2026-01-15",
+                "At": "2026-01-15T09:30:00",
+            }
+        ),
+    ]
+    columns = row_data_columns(flags)
+    assert columns == [
+        ("data_0", "status", "text"),
+        ("data_1", "Amount", "number"),
+        ("data_2", "On", "date"),
+        ("data_3", "At", "datetime"),
+    ]
+    assert row_data_cells(flags[0], columns) == {
+        "data_0": "paid",
+        "data_1": 10,
+        "data_2": date(2026, 3, 2),
+        "data_3": None,
+    }
+    assert row_data_cells(flags[1], columns)["data_3"] == datetime(2026, 1, 15, 9, 30)

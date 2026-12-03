@@ -1,0 +1,65 @@
+{% comment %}The formula box's builders (IF / Else if and SWITCH, built by clicking). Used by formula_box.html and by the Wrong
+calculation check's form. Needs an Alpine parent with formulaBox() and the context of
+query_views._formula_context (fields, signs, functions, field_kinds).{% endcomment %}
+    <details class="collapse collapse-arrow border border-base-300" x-data="conditionBuilder()" x-show="formulaMode === 'row'">
+      <summary class="collapse-title text-sm font-medium" title="Pick a field, a test and a result; adds an IF or IFS to the formula">IF / Else if — build by clicking</summary>
+      <div class="collapse-content space-y-2 text-sm">
+        <template x-for="(row, index) in rows" :key="index">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="w-14 font-medium" x-text="index ? 'Else if' : 'When'"></span>
+            <select x-model="row.field" @change="fitTest(row)" class="select select-sm w-44" aria-label="Field">
+              <option value="">Field</option>
+              {% for f in fields %}{% if not f.info.error and not f.values_only %}<option>{{ f.info.name }}</option>{% endif %}{% endfor %}
+            </select>
+            <select x-model="row.op" class="select select-sm w-40" aria-label="Test"
+                    title="The tests change with the field: text has contains / starts with, dates have before / after">
+              <template x-for="test in testsFor(row.field)" :key="test[0]">
+                <option :value="test[0]" x-text="test[1]" :selected="test[0] === row.op"></option>
+              </template>
+            </select>
+            <input x-model="row.value" x-show="needsValue(row)" :placeholder="placeholderFor(row)" class="input input-sm w-32" aria-label="Value">
+            <span>then</span>
+            <input x-model="row.result" placeholder="result, e.g. Bulk" class="input input-sm w-32" aria-label="Result">
+            <button type="button" class="btn btn-ghost btn-xs btn-square" x-show="rows.length > 1" @click="rows.splice(index, 1)" title="Remove this line" aria-label="Remove">✕</button>
+          </div>
+        </template>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" class="btn btn-ghost btn-xs" @click="rows.push({ field: '', op: '=', value: '', result: '' })" title="Test one more thing when the ones above are not true">+ Else if</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="w-14 font-medium">Else</span>
+          <input x-model="otherwise" placeholder="e.g. Small (empty = blank)" class="input input-sm w-48" aria-label="Else">
+          <button type="button" class="btn btn-primary btn-sm" @click="insert(build())" title="Put this into the formula box">Insert</button>
+        </div>
+        <p class="text-xs text-base-content/60">Text tests ignore capitals (“pune” finds “Pune”). Write dates as 31-03-2026. Type [Field] to use a field as the value or result.</p>
+        {{ field_kinds|json_script:"formula-field-kinds" }}
+      </div>
+    </details>
+
+    <details class="collapse collapse-arrow border border-base-300" x-data="switchBuilder()" x-show="formulaMode === 'row'">
+      <summary class="collapse-title text-sm font-medium" title="Turn fixed values into other values, e.g. MUM → West">SWITCH — match a field's values</summary>
+      <div class="collapse-content space-y-2 text-sm">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="w-14 font-medium">Field</span>
+          <select x-model="field" class="select select-sm w-44" aria-label="Field">
+            <option value="">Field</option>
+            {% for f in fields %}{% if not f.info.error and not f.values_only %}<option>{{ f.info.name }}</option>{% endif %}{% endfor %}
+          </select>
+        </div>
+        <template x-for="(row, index) in rows" :key="index">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="w-14 font-medium">is</span>
+            <input x-model="row.match" placeholder="e.g. MUM" class="input input-sm w-32" aria-label="Value">
+            <span>→</span>
+            <input x-model="row.result" placeholder="e.g. West" class="input input-sm w-32" aria-label="Result">
+            <button type="button" class="btn btn-ghost btn-xs btn-square" x-show="rows.length > 1" @click="rows.splice(index, 1)" title="Remove this line" aria-label="Remove">✕</button>
+          </div>
+        </template>
+        <button type="button" class="btn btn-ghost btn-xs" @click="rows.push({ match: '', result: '' })">+ Add a value</button>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="w-14 font-medium">Other</span>
+          <input x-model="otherwise" placeholder="e.g. Other (empty = blank)" class="input input-sm w-48" aria-label="Anything else">
+          <button type="button" class="btn btn-primary btn-sm" @click="insert(build())" title="Put this into the formula box">Insert</button>
+        </div>
+      </div>
+    </details>

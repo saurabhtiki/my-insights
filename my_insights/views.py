@@ -1,6 +1,7 @@
 """Pages: upload + dataset list (home) and one dataset's profile."""
 
 import logging
+from datetime import date, datetime
 from pathlib import Path
 
 from django.http import Http404, HttpResponse
@@ -22,7 +23,7 @@ from django_datatable import (
 from . import charting, conf, rules
 from .db_loading import DB_TYPES, open_database
 from .linking import describe_sources
-from .loading import UploadRejected, load_file
+from .loading import UploadRejected, display_value, load_file
 from .models import Flag
 from .uploads import MemoryOnlyUploadHandler
 from .workspace import (
@@ -32,11 +33,13 @@ from .workspace import (
     clear_workspace,
     current_workspace,
     memory_status,
+    spec_dataset_ids,
 )
 
 logger = logging.getLogger(__name__)
 
 PREVIEW_ROWS = 100
+DASHBOARD_NOTICE_KEY = "my_insights_dashboard_notice"  # New dashboard's problem, for tab 5
 KIND_LABELS = {
     "integer": "Whole number",
     "number": "Number",
@@ -107,10 +110,111 @@ def chart_rows(workspace, dataset_ids) -> list[dict]:
     return rows
 
 
+# The numbered step tabs at the top of every page, in the order people work:
+# (key, label, url name, tooltip with an example).
+STEPS = [
+    (
+        "data",
+        "Data",
+        "my_insights:home",
+        "Load your files, an API or a database, e.g. sales.csv and items.xlsx",
+    ),
+    (
+        "link",
+        "Link",
+        "my_insights:link",
+        "Join two datasets, e.g. add item names and prices to every sale",
+    ),
+    (
+        "fields",
+        "Calculated fields",
+        "my_insights:fields",
+        "New columns from a formula, e.g. Profit = [Sales] - [Cost]",
+    ),
+    (
+        "query",
+        "Query & Charts",
+        "my_insights:queries",
+        "Ask questions of your data and draw charts, e.g. Sum of Amount by Month",
+    ),
+    (
+        "dashboards",
+        "Dashboards",
+        "my_insights:dashboards",
+        "Put saved charts, tables, KPI numbers and notes side by side on one page",
+    ),
+    (
+        "exceptions",
+        "Exceptions",
+        "my_insights:exceptions",
+        "Rules that flag odd rows (e.g. a price far below the usual), then tasks to fix them",
+    ),
+]
+
+
+def step_tabs(workspace, current: str) -> dict:
+    """The step tabs: each with its count, and locked (with the reason) until it can be used."""
+    datasets = list(workspace.datasets.values()) if workspace else []
+    counts = {
+        "data": len(datasets),
+        "link": sum(1 for d in datasets if d.link),
+        "fields": sum(len(d.calculated) for d in datasets),
+        "query": len(workspace.queries) + len(workspace.charts) if workspace else 0,
+        "dashboards": len(workspace.dashboards) if workspace else 0,
+    }
+    tabs = []
+    for number, (key, label, url_name, tip) in enumerate(STEPS, start=1):
+        locked = ""
+        if key == "exceptions":
+            if not conf.get("ALLOW_EXCEPTIONS"):
+                continue
+            from .task_views import open_task_count  # task_views imports this module
+
+            counts[key] = open_task_count()
+            tip += ". The badge shows open tasks."
+        elif key == "link" and len(datasets) < 2:
+            locked = "Load at least 2 datasets first, e.g. Sales and Items, to link them"
+        elif key != "data" and not datasets:
+            locked = "Upload a file first (step 1 Data)"
+        tabs.append(
+            {
+                "key": key,
+                "number": number,
+                "label": label,
+                "url": reverse(url_name),
+                "tip": tip,
+                "count": counts.get(key, 0),
+                "locked": locked,
+                "active": key == current,
+            }
+        )
+    keys = [tab["key"] for tab in tabs]
+    later = tabs[keys.index(current) + 1 :] if current in keys else []
+    next_tab = next((tab for tab in later if not tab["locked"]), None)
+    if not datasets or current == "exceptions":
+        next_tab = None
+    return {"nav_steps": tabs, "nav_next": next_tab}  # "steps" is taken by the link page
+
+
+def removed_response(request, workspace):
+    """After removing a query, chart or dashboard: back to the tab the button was on."""
+    origin = request.POST.get("from", "")
+    is_htmx = request.headers.get("HX-Request") == "true"
+    if is_htmx and origin == "home":
+        return panel_response(request, workspace)
+    url_name = {key: name for key, _, name, _ in STEPS}.get(origin, "my_insights:home")
+    if is_htmx:
+        return HttpResponse(status=204, headers={"HX-Redirect": reverse(url_name)})
+    return redirect(url_name)
+
+
 def page_context(request, workspace, expired: bool, **extra) -> dict:
     datasets = list(workspace.datasets.values()) if workspace else []
     used_mb = workspace.memory_used_bytes / MB if workspace else 0
+    step = extra.get("step") or ("exceptions" if extra.get("section") == "exceptions" else "data")
     return {
+        **step_tabs(workspace, step),
+        "step": step,
         "base_template": conf.get("BASE_TEMPLATE"),
         "datasets": datasets,
         "can_link": len(datasets) >= 2,
@@ -149,21 +253,66 @@ def _has_setup(workspace) -> bool:
 
 
 def _cards(workspace) -> list[dict]:
-    """The dataset cards on the home page, each with its remove question."""
+    """The dataset cards on the Data tab, each with its remove question."""
     if workspace is None:
         return []
     return [
-        {
-            "dataset": dataset,
-            "remove_confirm": remove_confirm(workspace, dataset),
-            "queries": [
-                {"query": query, "remove_confirm": query_remove_confirm(workspace, query)}
-                for query in workspace.queries_of([dataset.dataset_id])
-            ],
-            "charts": chart_rows(workspace, [dataset.dataset_id]),
-        }
+        {"dataset": dataset, "remove_confirm": remove_confirm(workspace, dataset)}
         for dataset in workspace.datasets.values()
     ]
+
+
+def _step_page(request, step: str, template: str, make_extra=lambda workspace: {}):
+    """A step tab's list page; with no data loaded it sends the user to step 1."""
+    workspace, expired = current_workspace(request)
+    if workspace is None or not workspace.datasets:
+        return home_after_expiry() if expired else redirect("my_insights:home")
+    with workspace.lock:
+        context = page_context(request, workspace, expired, step=step, **make_extra(workspace))
+    return render(request, template, context)
+
+
+@require_GET
+def fields_page(request):
+    """Step 3: every dataset with its calculated fields; ƒ opens the same popup as before."""
+    return _step_page(request, "fields", "my_insights/fields.html")
+
+
+@require_GET
+def queries_page(request):
+    """Step 4: all saved queries and charts, and buttons to make new ones."""
+
+    def rows(workspace):
+        def names(spec) -> str:  # "Sales" or "Sales, Items": the data a question reads
+            found = (workspace.datasets.get(i) for i in spec_dataset_ids(spec)) if spec else ()
+            return ", ".join(d.name for d in found if d is not None)
+
+        charts = chart_rows(workspace, list(workspace.datasets))
+        for row in charts:
+            row["data"] = names(workspace.chart_query(row["chart"]))
+        return {
+            "query_rows": [
+                {
+                    "query": query,
+                    "data": names(query.spec),
+                    "remove_confirm": query_remove_confirm(workspace, query),
+                }
+                for query in sorted(workspace.queries.values(), key=lambda q: q.name.casefold())
+            ],
+            "chart_rows": sorted(charts, key=lambda row: row["chart"].name.casefold()),
+        }
+
+    return _step_page(request, "query", "my_insights/queries.html", rows)
+
+
+@require_GET
+def dashboards_page(request):
+    """Step 5: the dashboards list and New dashboard."""
+
+    def notice(workspace):  # e.g. a refused name from New dashboard (shown once)
+        return {"notice": request.session.pop(DASHBOARD_NOTICE_KEY, "")}
+
+    return _step_page(request, "dashboards", "my_insights/dashboards.html", notice)
 
 
 def panel_response(request, workspace, results=(), expired=False):
@@ -171,7 +320,8 @@ def panel_response(request, workspace, results=(), expired=False):
     context = page_context(
         request, workspace, expired, results=list(results), cards=_cards(workspace)
     )
-    if request.headers.get("HX-Request") == "true":
+    if request.headers.get("HX-Request") == "true":  # + the step tabs, so counts update
+        context["panel_only"] = True
         return render(request, "my_insights/partials/workspace_panel.html", context)
     return render(request, "my_insights/home.html", context)
 
@@ -328,7 +478,7 @@ def _dataset_page(request, workspace, dataset, rename_error: str = "", status: i
     if view == "rows":
         table = _rows_table(request, workspace, dataset)
     elif view == "flagged":
-        table = _flagged_table(request, dataset)
+        table = flagged_table(request, dataset)
     else:
         table = _profile_table(request, dataset)
     context = page_context(
@@ -439,23 +589,95 @@ def _marks(flags, row_keys) -> list[dict]:
     return marks
 
 
-def _flagged_table(request, dataset) -> RowsTable:
-    """Flagged rows of this dataset: open and waived, from every rule on its name."""
-    flags = Flag.objects.filter(
-        dataset_name__iexact=dataset.name, status__in=[Flag.OPEN, Flag.WAIVED]
-    ).select_related("rule")
+def _as_date(value):
+    """ "2026-03-02" → date, "2026-03-02T10:30:00" → datetime, anything else → None."""
+    if not isinstance(value, str) or len(value) < 10 or value[4:5] != "-":
+        return None
+    try:
+        return (datetime if "T" in value else date).fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _data_kind(values) -> str:
+    """number, date, datetime or text: what every filled value of a saved column is."""
+    filled = [value for value in values if value not in (None, "")]
+    if not filled:
+        return "text"
+    if all(isinstance(value, int | float) and not isinstance(value, bool) for value in filled):
+        return "number"
+    parsed = [_as_date(value) for value in filled]
+    if all(isinstance(value, datetime) for value in parsed):
+        return "datetime"
+    if all(type(value) is date for value in parsed):
+        return "date"
+    return "text"
+
+
+def row_data_columns(flags) -> list[tuple[str, str, str]]:
+    """The saved rows' columns, in the dataset's order: [(key, column name, kind)].
+    Keys are "data_0", "data_1" … so a column called "status" can't clash with the flag's."""
+    names: dict[str, None] = {}
+    for flag in flags:
+        names.update(dict.fromkeys(flag.row_data))
+    return [
+        (f"data_{index}", name, _data_kind(flag.row_data.get(name) for flag in flags))
+        for index, name in enumerate(names)
+    ]
+
+
+def row_data_cells(flag, columns) -> dict:
+    """One flag's saved row as table cells: {"data_0": "Acme", "data_1": 19800, …}.
+    Dates become real dates, so they sort and filter as dates and show as dd-mm-yyyy."""
+    cells = {}
+    for key, name, kind in columns:
+        value = flag.row_data.get(name)
+        if value in (None, ""):
+            cells[key] = None
+        elif kind == "number":
+            cells[key] = value
+        elif kind in ("date", "datetime"):
+            cells[key] = _as_date(value)
+        else:
+            cells[key] = display_value(value)
+    return cells
+
+
+# A date-and-time column stays TEXT: the table's date filter compares plain dates only.
+DATA_COLUMN_TYPES = {"number": NUMBER, "date": DATE}
+
+
+def row_data_table_columns(columns) -> list:
+    return [
+        Column(key, name, type=DATA_COLUMN_TYPES.get(kind, TEXT)) for key, name, kind in columns
+    ]
+
+
+def flagged_table(request, dataset=None) -> RowsTable:
+    """Flagged rows, open and waived, most severe first: of one dataset (every rule on its
+    name, with the row's own columns), or of every dataset (the Flagged sub-tab)."""
+    flags = Flag.objects.filter(status__in=[Flag.OPEN, Flag.WAIVED]).select_related("rule")
+    if dataset is not None:
+        flags = flags.filter(dataset_name__iexact=dataset.name)
+    else:  # the full row copies aren't shown here, so don't read them
+        flags = flags.defer("row_data", "extra")
+    flags = list(flags)
+    # every dataset at once would mix their columns, so the full row shows on the rule's page
+    data_columns = row_data_columns(flags) if dataset is not None else []
     rows = [
         {
             "severity": flag.rule.get_severity_display(),
             "flag_severity": flag.rule.severity,
             "rule": flag.rule.name,
             "rule_id": flag.rule_id,
+            "dataset": flag.dataset_name,
             "row_id": flag.row_id,
             "group_value": flag.group_value,
             "amount": flag.amount,
             "message": flag.message,
             "flag_message": flag.details or flag.message,
             "status": flag.get_status_display(),
+            **row_data_cells(flag, data_columns),
         }
         for flag in sorted(flags, key=lambda f: (SEVERITY_ORDER[f.rule.severity], f.rule.name))
     ]
@@ -465,17 +687,25 @@ def _flagged_table(request, dataset) -> RowsTable:
         [
             Column("severity", "Severity", type=CHOICE),
             Column("rule", "Rule", type=CHOICE),
+            *([] if dataset is not None else [Column("dataset", "Dataset", type=CHOICE)]),
             Column("row_id", "Row id"),
-            Column("group_value", "Group"),
-            Column("amount", "Amount", type=NUMBER),
             Column("message", "Reason", sortable=False),
             Column("status", "Status", type=CHOICE),
+            *row_data_table_columns(data_columns),
+            Column("group_value", "Group"),
+            Column("amount", "Amount", type=NUMBER),
         ],
-        table_id="insights-flagged",
+        table_id="insights-flagged" if dataset is not None else "all-flagged",
         base_url=request.path,
-        search_fields=("row_id", "group_value", "message", "rule"),
+        search_fields=(
+            "row_id",
+            "group_value",
+            "message",
+            "rule",
+            *(key for key, _, _ in data_columns),
+        ),
         search_placeholder="Find a row, group or reason",
-        keep=("view",),
+        keep=("view",) if dataset is not None else (),
         noun="flagged rows",
         default_per_page=25,
         page_sizes=(25, 50, 100),

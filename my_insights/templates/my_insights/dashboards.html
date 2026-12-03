@@ -1,0 +1,43 @@
+{% extends base_template %}
+{% block title %}Dashboards · My Insights{% endblock %}
+{% block content %}
+{% include "my_insights/partials/idle_script.html" %}
+<div class="space-y-6" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+  {% with heading="Dashboards" subheading="Pages that put your saved charts, tables, KPI numbers and notes side by side, e.g. a Monthly review." %}
+    {% include "my_insights/partials/top_bar.html" %}
+  {% endwith %}
+
+  {% if notice %}<div role="alert" class="alert alert-soft alert-error"><span>{{ notice }}</span></div>{% endif %}
+
+  <form method="post" action="{% url 'my_insights:dashboard_create' %}" class="join">
+    {% csrf_token %}
+    <input name="name" maxlength="100" placeholder="New dashboard name" aria-label="New dashboard name" class="input input-sm join-item w-56"
+           title="e.g. Monthly review. Leave empty for “Dashboard 1”">
+    <button class="btn btn-sm btn-primary join-item" title="Make a new, empty dashboard and add tiles to it">＋ New dashboard</button>
+  </form>
+
+  {% if dashboards %}
+  <ul class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Your dashboards">
+    {% for item in dashboards %}
+    <li class="card card-border bg-base-100 transition-shadow hover:shadow-md">
+      <div class="card-body flex-row items-center gap-3 p-4">
+        <span class="text-2xl" aria-hidden="true">▦</span>
+        <div class="min-w-0 flex-1">
+          <a href="{% url 'my_insights:dashboard' item.dashboard_id %}" class="link link-hover block truncate font-medium" title="Open this dashboard">{{ item.name }}</a>
+          <p class="text-xs text-base-content/60">{{ item.tiles|length }} tile{{ item.tiles|length|pluralize }}</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm btn-square text-error" aria-label="Remove {{ item.name }}"
+                hx-post="{% url 'my_insights:dashboard_remove' item.dashboard_id %}" hx-vals='{"from": "dashboards"}'
+                hx-confirm="Remove the dashboard “{{ item.name }}”? Its charts and queries are kept." title="Remove this dashboard (its charts and queries are kept)">✕</button>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="rounded-box border border-dashed border-base-300 p-8 text-center text-sm text-base-content/60">
+    No dashboards yet. Save a few charts or queries in step 4, then make a dashboard here to see them together.
+  </div>
+  {% endif %}
+  {% include "my_insights/partials/idle_watch.html" %}
+</div>
+{% endblock %}

@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Insights User Guide</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #ffffff; --text: #1f2328; --muted: #5b6370;
+    --line: #e3e3df; --accent: #2f6fdb; --accent-soft: #e8f0fd;
+    --tip: #eaf7ee; --tip-line: #2e9b57; --warn: #fdf3e2; --warn-line: #d08a12;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c; --card: #1f2227; --text: #e6e8eb; --muted: #a0a7b2;
+      --line: #33373e; --accent: #7aa7ff; --accent-soft: #23314d;
+      --tip: #1b2e22; --tip-line: #4fbf7a; --warn: #33291a; --warn-line: #e3a53a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 32px 16px 80px; }
+  header h1 { margin: 0 0 4px; font-size: 2rem; }
+  header p { margin: 0; color: var(--muted); }
+  nav.toc {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px 20px; margin: 24px 0 32px;
+  }
+  nav.toc strong { display: block; margin-bottom: 6px; }
+  nav.toc ol { margin: 0; padding-left: 22px; columns: 2; column-gap: 32px; }
+  @media (max-width: 600px) { nav.toc ol { columns: 1; } }
+  a { color: var(--accent); }
+  section {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 20px 24px; margin-bottom: 20px; scroll-margin-top: 16px;
+  }
+  h2 { margin: 0 0 4px; font-size: 1.35rem; display: flex; gap: 10px; align-items: center; }
+  h2 .num {
+    flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--accent); color: #fff; font-size: 0.95rem;
+  }
+  h3 { margin: 18px 0 6px; font-size: 1.05rem; }
+  .lead { color: var(--muted); margin: 0 0 12px; }
+  ol.steps { padding-left: 22px; margin: 8px 0; }
+  ol.steps li { margin: 6px 0; }
+  .btn {
+    display: inline-block; padding: 0 8px; border-radius: 6px; white-space: nowrap;
+    background: var(--accent-soft); border: 1px solid var(--line); font-size: 0.92em; font-weight: 600;
+  }
+  code { background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; font-size: 0.92em; }
+  .tip, .warn, .example {
+    border-left: 4px solid var(--tip-line); background: var(--tip);
+    padding: 10px 14px; border-radius: 6px; margin: 12px 0;
+  }
+  .warn { border-color: var(--warn-line); background: var(--warn); }
+  .example { border-color: var(--accent); background: var(--accent-soft); }
+  .tip b:first-child, .warn b:first-child, .example b:first-child { margin-right: 4px; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 0.95em; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 12px 0 0; }
+  .flow span { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 2px 12px; }
+  .flow i { color: var(--muted); font-style: normal; }
+  footer { color: var(--muted); text-align: center; font-size: 0.9em; margin-top: 32px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>📊 My Insights: User Guide</h1>
+  <p>Upload your data, explore it, make charts and dashboards, and let the app point out odd rows. No SQL needed.</p>
+  <div class="flow" aria-label="The usual order of work">
+    <span>Upload</span><i>→</i><span>Check the profile</span><i>→</i><span>Link datasets</span><i>→</i>
+    <span>Query</span><i>→</i><span>Chart</span><i>→</i><span>Dashboard</span><i>→</i><span>Rules &amp; flags</span>
+  </div>
+</header>
+
+<nav class="toc">
+  <strong>Contents</strong>
+  <ol>
+    <li><a href="#upload">Upload your data</a></li>
+    <li><a href="#profile">Check the profile</a></li>
+    <li><a href="#link">Link two datasets</a></li>
+    <li><a href="#query">Build a query</a></li>
+    <li><a href="#chart">Make a chart</a></li>
+    <li><a href="#dashboard">Make a dashboard</a></li>
+    <li><a href="#export">Export and recipes</a></li>
+    <li><a href="#ai">Ask AI (optional)</a></li>
+    <li><a href="#rules">Exceptions &amp; Flags: make a rule</a></li>
+    <li><a href="#flags">Work on flagged rows</a></li>
+    <li><a href="#tasks">Playbooks and tasks</a></li>
+    <li><a href="#faq">Good to know</a></li>
+  </ol>
+</nav>
+
+<div class="warn"><b>Important:</b> your uploaded data lives in memory only. It is never saved to disk.
+If you log out, sit idle too long, or press <span class="btn">Clear my data</span>, you must upload the files again.
+Saved things (queries, charts, dashboards, rules) stay. Only the data has to come back.</div>
+
+<section id="upload">
+  <h2><span class="num">1</span>Upload your data</h2>
+  <p class="lead">The home page (<b>My Insights</b>) is where all your data goes in.</p>
+  <ol class="steps">
+    <li>Open <b>My Insights</b>. Under <b>Your data</b> pick one of three tabs:
+      <ul>
+        <li><span class="btn">Upload files</span>: CSV, Excel (XLSX / XLSM), JSON or SQLite (.db) files.</li>
+        <li><span class="btn">From API</span>: paste a web address that returns JSON. Add headers or a body if the API needs them.</li>
+        <li><span class="btn">From database</span>: read tables from a PostgreSQL or MySQL server (read only).</li>
+      </ul>
+    </li>
+    <li>Drop the files in the box, or click it to choose them (up to 10 at a time).</li>
+    <li>Press <span class="btn">Upload &amp; profile</span>. Each file shows up as a card with its rows and columns.</li>
+  </ol>
+  <div class="example"><b>Example:</b> upload <code>Sales.xlsx</code> with two sheets, <i>Jan</i> and <i>Feb</i>. You get two datasets, one per sheet.</div>
+  <div class="tip"><b>Tip:</b> extra spaces are trimmed, blank rows are skipped and dates are found by themselves. You don't need to clean the file first.</div>
+</section>
+
+<section id="profile">
+  <h2><span class="num">2</span>Check the profile</h2>
+  <p class="lead">See what is inside a dataset before you use it.</p>
+  <ol class="steps">
+    <li>On a dataset card, press <span class="btn">Open profile</span>.</li>
+    <li>For each column you see its type (number, date, text), how many cells are empty, and a few sample values.</li>
+    <li>Look at <b>To check</b>. It lists columns that may need attention, for example a column with numbers and text mixed together.</li>
+    <li>Press <span class="btn">Rename</span> to give the dataset a clearer name (saved queries keep working).</li>
+  </ol>
+  <div class="example"><b>Example:</b> the column <i>Amount</i> shows as text. The profile says some rows hold "N/A". Fix it in the source file and upload again so it becomes a number.</div>
+</section>
+
+<section id="link">
+  <h2><span class="num">3</span>Link two datasets</h2>
+  <p class="lead">Do this when one question needs columns from two files, like <i>Sales</i> and <i>Customers</i>.</p>
+  <ol class="steps">
+    <li>Upload both files. The app suggests links by looking at matching column names and values.</li>
+    <li>Accept a suggestion, or press <span class="btn">Edit link</span> to choose the columns yourself.</li>
+    <li>Pick the join type, e.g. keep all sales even when the customer is missing.</li>
+  </ol>
+  <div class="example"><b>Example:</b> <i>Sales.Customer ID</i> ↔ <i>Customers.ID</i>. Now a query on Sales can also show the customer's <i>City</i>.</div>
+</section>
+
+<section id="query">
+  <h2><span class="num">4</span>Build a query</h2>
+  <p class="lead">A query is a question to your data, such as "total sales by branch".</p>
+  <ol class="steps">
+    <li>On the dataset card press <span class="btn">New query</span>.</li>
+    <li>Drag fields into the boxes:
+      <ul>
+        <li><b>Group by</b>: what to split by, e.g. <i>Branch</i>, <i>Month</i>.</li>
+        <li><b>Values</b>: what to count or add up, e.g. <i>Sum of Amount</i>.</li>
+        <li><b>Filters</b>: which rows to keep, e.g. <i>Year is 2026</i>.</li>
+        <li><b>Sort</b>: the order, e.g. biggest amount first.</li>
+      </ul>
+    </li>
+    <li>The table below updates as you go. Click a column header to sort it.</li>
+    <li>Need a new column? Add a <b>calculated field</b> with a formula, e.g. <code>Profit = Sales - Cost</code>. You can add it here, or with <b>ƒ Calculated fields</b> on the dataset's card or page. Either way it belongs to the dataset, so every query and check on it can use it.</li>
+    <li>Give the query a name and save it.</li>
+  </ol>
+  <div class="tip"><b>Tip:</b> if you know SQL, press <span class="btn">New SQL query</span> and type it yourself. It works even when AI is off.</div>
+</section>
+
+<section id="chart">
+  <h2><span class="num">5</span>Make a chart</h2>
+  <ol class="steps">
+    <li>From a saved query (or <span class="btn">New chart</span> on the card), open the chart panel.</li>
+    <li>Pick a type: bar, horizontal bar, stacked, line, area, pie, donut, scatter or combo.</li>
+    <li>Optional: add a title, axis names, colours, or <b>Split by</b> to get one line or colour per value (e.g. one line per branch).</li>
+    <li>Save the chart. It changes by itself when its query changes.</li>
+  </ol>
+  <div class="example"><b>Example:</b> query "Sales by month", line chart, split by <i>Branch</i>. You get one line per branch.</div>
+</section>
+
+<section id="dashboard">
+  <h2><span class="num">6</span>Make a dashboard</h2>
+  <p class="lead">A dashboard puts several charts, tables and numbers on one page.</p>
+  <ol class="steps">
+    <li>On the home page press <span class="btn">＋ New dashboard</span>, or use "Add to dashboard" on a chart or query.</li>
+    <li>Press <span class="btn">✎ Edit</span>, then <span class="btn">＋ Add tile</span>. A tile can be a chart, a table, a <b>KPI</b> number (e.g. "Total sales ₹4.2 Cr") or a note.</li>
+    <li>Drag tiles to move them and pull their corner to resize. Press <span class="btn">Done</span>.</li>
+    <li>Use the dashboard filters at the top. They apply to every tile.</li>
+    <li>Click a bar or slice on a chart and the other tiles filter to it. Press <span class="btn">Clear all</span> to undo.</li>
+  </ol>
+  <div class="example"><b>Example:</b> click the "Pune" bar and every other tile now shows Pune only.</div>
+</section>
+
+<section id="export">
+  <h2><span class="num">7</span>Export and recipes</h2>
+  <h3>Export</h3>
+  <ul>
+    <li>Tables: CSV or Excel.</li>
+    <li>Charts: image.</li>
+    <li>Dashboards: <span class="btn">⤓ HTML</span>, a single file you can email or open offline.</li>
+  </ul>
+  <h3>Recipes: reuse your work next month</h3>
+  <p>A recipe saves your setup (links, queries, charts, dashboards). It never saves any data.</p>
+  <ol class="steps">
+    <li>After building everything, press <b>Save recipe</b>. You get a small <code>.json</code> file.</li>
+    <li>Next month: upload the new files, then press <span class="btn">Load recipe</span> and choose that file.</li>
+    <li>The app matches each dataset (you can change the match) and checks every needed column is there.</li>
+    <li>Press <b>Apply</b>. All your charts and dashboards come back with the new data.</li>
+  </ol>
+  <div class="warn"><b>Note:</b> if a column is missing, e.g. "“sales” is missing: Cost", Apply stays off. This way a wrong report is never shown.</div>
+</section>
+
+<section id="ai">
+  <h2><span class="num">8</span>Ask AI (optional)</h2>
+  <p class="lead">Describe what you want in plain words and the AI writes the query.</p>
+  <ol class="steps">
+    <li>Press <span class="btn">✨ Ask AI</span>. The first time, fill in your AI service address, key and model, then save. The key is kept for this session only.</li>
+    <li>Type your question, e.g. <i>"Monthly sales by branch for this financial year, as a line chart"</i>.</li>
+    <li>Check the SQL, its plain explanation and the result. Nothing runs without you seeing it.</li>
+    <li>Ask follow-ups, e.g. <i>"only Pune"</i> or <i>"add average also"</i>. The AI remembers your last 5 questions.</li>
+  </ol>
+  <div class="tip"><b>Tip:</b> use <b>Notes for AI</b> to teach it your words, e.g. <code>Sale value = "Net Amt"</code>.</div>
+  <div class="tip"><b>Privacy:</b> the AI sees only column names and types, not your data. Sending 5 sample rows is a tick box you choose.</div>
+</section>
+
+<section id="rules">
+  <h2><span class="num">9</span>Exceptions &amp; Flags: make a rule</h2>
+  <p class="lead">A rule points out odd rows, such as a bill paid twice. Make it once and it runs every time the data loads.</p>
+  <ol class="steps">
+    <li>Open the <b>🚩 Exceptions &amp; Flags</b> tab at the top and press <span class="btn">🚩 New rule</span>.</li>
+    <li>Choose how to make it:
+      <ul>
+        <li><b>Pick a check</b> (no AI): choose a ready-made check and fill in a small form.</li>
+        <li><b>Ask AI</b>: describe the rule in words.</li>
+      </ul>
+    </li>
+    <li>Press <span class="btn">Show what it flags</span>. You see how many rows are flagged and some samples, e.g. "flagged 12 of 4,300".</li>
+    <li>Change any number and press it again until it looks right.</li>
+    <li>Give it a name and a severity (High, Medium, Low), then save.</li>
+  </ol>
+
+  <h3>The ready-made checks</h3>
+  <p>Use the search box on the <b>Pick a check</b> page (e.g. type <i>vendor</i>) or the group buttons.</p>
+  <table>
+    <tr><th>Group</th><th>Checks</th><th>Example</th></tr>
+    <tr><td>🔍 Wrong or missing data in a row</td><td>Custom filter, Wrong calculation, Wrong format, Missing value, Keyword, Date check, Same value in two columns</td><td>Amount &gt; 20000, bad GSTIN, empty field, weekend date, maker = approver</td></tr>
+    <tr><td>💰 Amounts that stand out</td><td>Limit, Round amount, Outlier, Compare with usual, Ratio</td><td>Cash just below ₹20,000, far above the usual</td></tr>
+    <tr><td>👯 Repeats and look-alikes</td><td>Duplicate, Similar names, Shared value, Opposite entry</td><td>Same bill twice, one bank account for two vendors</td></tr>
+    <tr><td>🔗 Something missing</td><td>Sequence gap, Missing match</td><td>Skipped bill number, order with no invoice</td></tr>
+    <tr><td>📈 Over time and big players</td><td>Trend, Ageing, New value, Quiet then active, Top N / share</td><td>Sudden rise, old unpaid bills, dormant vendor</td></tr>
+  </table>
+
+  <div class="example"><b>Example: Limit check</b><br>
+    Amount = <i>Amount</i> · Limit = <i>20,000</i> · Just below within <i>5 %</i> · Only rows where <i>Mode = Cash</i>.<br>
+    Result: a cash payment of ₹19,800 is flagged and ₹15,000 is not.</div>
+
+  <div class="example"><b>Example: checks on a calculated field</b><br>
+    On the dataset <i>Payroll</i> press <b>ƒ Calculated fields</b> and add <code>Gross = [Basic] + [DA]</code>.
+    Then pick <b>Same value in two columns</b>: Column = <i>Gross pay</i>, And column = <i>ƒ Gross</i>, Flag when they are <i>different</i>.<br>
+    Result: a row with Gross pay 40,000 but Basic + DA = 36,000 is flagged. The rule keeps its own copy of the formula,
+    so changing <i>Gross</i> later doesn't change the rule. When you reopen it, it tells you and offers <b>Use the new formula</b>.</div>
+
+  <div class="example"><b>Example: Wrong calculation 🧮</b><br>
+    Pick <b>Wrong calculation</b>. Column to check = <i>Total amount</i>. Under <b>Should equal</b> press <b>A + B</b>, then click
+    <i>Amount</i> and <i>Tax</i>: the box shows <code>[Amount] + [Tax]</code>. Allowed difference = 1.<br>
+    Result: "Total amount is 1,180 but Amount + Tax = 1,170 (off by 10)". Amount at stake is the difference (10).<br>
+    More examples: commission <code>[Amount] * IFS([Product] = "X", 5, [Product] = "Y", 10, 2) / 100</code> (press <b>Rate by type</b>);
+    a text column <i>Region</i> should equal <code>[City]</code> (capitals and end spaces don't count);
+    <i>Due date</i> should equal <code>[Bill date] + 30</code> with 0 days allowed.
+    Tick <b>Also save as a calculated field</b> to keep the formula for queries too.</div>
+
+  <div class="tip"><b>Company lists:</b> press <span class="btn">📋 Company lists</span> to keep holidays, limits and keywords in one place. Rules read them fresh on every run.</div>
+  <div class="tip"><b>Row keys:</b> at the bottom of Exceptions &amp; Flags, tell the app which column(s) identify a row (e.g. <i>Invoice no</i>). Then a fixed row clears and a waived row stays waived, even if the file's order changes.</div>
+  <div class="warn"><b>Note:</b> pressing <b>Edit SQL</b> or <b>Refine with AI</b> on a check rule turns it into an SQL rule for good. The app warns you first.</div>
+</section>
+
+<section id="flags">
+  <h2><span class="num">10</span>Work on flagged rows</h2>
+  <ol class="steps">
+    <li>Rules run by themselves when their dataset is uploaded or refreshed. Press <span class="btn">▶ Run all</span> to run them all now.</li>
+    <li>The rules list shows each rule's <b>Open</b> rows and the <b>Amount at risk</b>. Click a rule to open it.</li>
+    <li>Look at the flagged rows. For each row, either:
+      <ul>
+        <li><b>Fix it</b> in your source data. When you upload again, it moves to <b>Cleared</b> by itself.</li>
+        <li><b>Waive it</b>: tick it, type a reason (e.g. "approved by CFO") and press <span class="btn">Waive</span>.</li>
+      </ul>
+    </li>
+    <li>Use <span class="btn">▶ Run now</span>, <span class="btn">Edit</span>, or turn a rule off without deleting it.</li>
+  </ol>
+  <div class="tip"><b>Tip:</b> "Needs attention" means the rule's data isn't loaded, or a column it uses is missing. Upload the file and it runs again.</div>
+</section>
+
+<section id="tasks">
+  <h2><span class="num">11</span>Playbooks and tasks</h2>
+  <p class="lead">A playbook turns flagged rows into tasks for people, so nothing is forgotten.</p>
+  <ol class="steps">
+    <li>On a rule, open <b>Playbook</b>. Add steps such as "if amount &gt; 1 lakh, then make one task per vendor, assign to Ravi, due in 3 days, needs approval".</li>
+    <li>Fill it in yourself, or describe it in words and let the AI fill in the form.</li>
+    <li>Check the preview, e.g. "12 rows → 5 tasks", then save.</li>
+    <li>After each run, new rows join the open task of their group.</li>
+    <li>Open the <b>Tasks</b> tab to see <b>Mine</b> or <b>All</b>. Overdue tasks are red.</li>
+    <li>In a task, mark rows <span class="btn">✓ Mark done</span> or waive them. The task closes when no rows are open.</li>
+  </ol>
+  <div class="tip"><b>Tip:</b> you can also tick rows on a rule and press <span class="btn">＋ Make task</span> to make a task by hand.</div>
+</section>
+
+<section id="faq">
+  <h2><span class="num">12</span>Good to know</h2>
+  <table>
+    <tr><th>Question</th><th>Answer</th></tr>
+    <tr><td>Is my data saved?</td><td>No. It stays in memory only. Rules, tasks and flagged row ids are saved; the data itself is not.</td></tr>
+    <tr><td>Where did my data go?</td><td>You logged out, sat idle too long, or pressed Clear my data. Upload it again.</td></tr>
+    <tr><td>Can other users see my data?</td><td>No. Each person's data is kept apart. Rules and tasks are shared with everyone on the site.</td></tr>
+    <tr><td>How big can a file be?</td><td>The upload box shows the limit (e.g. 20 MB each, 10 files at a time).</td></tr>
+    <tr><td>Numbers look like 1,00,000?</td><td>Yes, Indian lakh/crore grouping and dd-mm-yyyy dates are used.</td></tr>
+    <tr><td>Will Excel run a formula hidden in my export?</td><td>No. Cells starting with = + - @ are made safe on export.</td></tr>
+    <tr><td>Not sure what a button does?</td><td>Hover over it. Most buttons and fields show a short tip.</td></tr>
+  </table>
+</section>
+
+<footer>My Insights · user guide</footer>
+</div>
+</body>
+</html>

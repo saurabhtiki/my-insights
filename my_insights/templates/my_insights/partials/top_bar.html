@@ -1,11 +1,4 @@
-{% if allow_exceptions %}
-<div role="tablist" class="tabs tabs-box tabs-sm mb-4 w-fit" aria-label="My Insights sections">
-  <a role="tab" href="{% url 'my_insights:home' %}" class="tab {% if section != 'exceptions' %}tab-active{% endif %}"
-     title="Your data, queries, charts and dashboards">📊 Dashboards</a>
-  <a role="tab" href="{% url 'my_insights:exceptions' %}" class="tab {% if section == 'exceptions' %}tab-active{% endif %}"
-     title="Rules that flag odd rows, e.g. a price far below the usual, or a negative balance">🚩 Exceptions &amp; Flags</a>
-</div>
-{% endif %}
+{% include "my_insights/partials/step_tabs.html" %}
 <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
   <div class="min-w-0">
     <p class="text-xs font-semibold uppercase tracking-widest text-primary">My Insights</p>

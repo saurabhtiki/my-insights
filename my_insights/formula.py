@@ -252,6 +252,14 @@ class _Parser:
         while (token := self.peek()) and token.kind == "op" and token.text in "+-":
             self.position += 1
             right = self.term()
+            if left.kind == "date" and right.kind == "number":  # [Bill date] + 30 → a date
+                left = _join(
+                    f"(CAST({left.sql} AS DATE) {token.text} CAST({right.sql} AS INTEGER))",
+                    "date",
+                    left,
+                    right,
+                )
+                continue
             _need(left, "number", f"before “{token.text}”")
             _need(right, "number", f"after “{token.text}”")
             left = _join(

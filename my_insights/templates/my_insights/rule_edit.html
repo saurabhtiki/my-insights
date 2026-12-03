@@ -16,6 +16,8 @@
     {% with heading="New rule" subheading="Describe what looks wrong in plain words. The AI writes the check; you see what it finds before saving." %}{% include "my_insights/partials/top_bar.html" %}{% endwith %}
   {% endif %}
 
+  {% if not rule %}{% include "my_insights/partials/new_rule_tabs.html" with active="ai" %}{% endif %}
+
   {% if not ai_ready %}
   <div role="alert" class="alert alert-soft alert-warning">
     <span>Set up the AI service first: <a class="link font-medium" href="{% url 'my_insights:ai' %}" title="Type the AI service's address, key and model (kept in memory only)">open Ask AI → Step 1</a>, then come back. {% if rule %}Changing a setting works without AI.{% endif %}</span>

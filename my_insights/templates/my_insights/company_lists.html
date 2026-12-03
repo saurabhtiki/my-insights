@@ -1,0 +1,100 @@
+{% extends base_template %}
+{% block title %}Company lists{% endblock %}
+{% block content %}
+{% include "my_insights/partials/idle_script.html" %}
+<div class="space-y-6">
+  <div class="breadcrumbs text-sm">
+    <ul>
+      <li><a href="{% url 'my_insights:exceptions' %}" title="Back to all rules">Exceptions &amp; Flags</a></li>
+      <li>Company lists</li>
+    </ul>
+  </div>
+  {% with heading="Company lists" subheading="Holidays, limits and keywords that all rules share. A rule reads its list fresh on every run, so a change here reaches every rule that uses it." %}
+    {% include "my_insights/partials/top_bar.html" %}
+  {% endwith %}
+
+  {% if done %}<div role="status" class="alert alert-soft alert-success">{{ done }}</div>{% endif %}
+
+  <div class="grid gap-4 lg:grid-cols-2">
+    {% for entry in lists %}{% with item=entry.list %}
+    <section class="card card-border bg-base-100" aria-labelledby="list-{{ item.pk }}" x-data="{ open: {{ entry.open|yesno:'true,false' }} }">
+      <div class="card-body gap-3 p-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 id="list-{{ item.pk }}" class="card-title text-base">{{ item.name }}</h2>
+          <span class="badge badge-soft badge-sm" title="What the list holds">{{ item.get_kind_display }}</span>
+          <span class="badge badge-ghost badge-sm" title="Items in the list now">{{ entry.count }} item{{ entry.count|pluralize }}</span>
+          <button type="button" class="btn btn-ghost btn-xs ml-auto" @click="open = !open" :aria-expanded="open" title="Show and change the items">
+            <span x-text="open ? 'Close' : 'Change'">Change</span>
+          </button>
+        </div>
+        <p class="text-xs text-base-content/60">
+          {% if entry.used_by %}Used by:
+            {% for rule in entry.used_by %}<a class="link" href="{% url 'my_insights:rule_detail' rule.pk %}">{{ rule.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}
+          {% else %}Not used by any rule yet.{% endif %}
+          · Changed {{ item.updated_at|date:"d-m-Y H:i" }}{% if item.updated_by %} by {{ item.updated_by }}{% endif %}
+        </p>
+        {% if entry.problem %}<div role="alert" class="alert alert-soft alert-error py-2 text-sm">{{ entry.problem }}</div>{% endif %}
+        <div x-show="open" x-cloak class="space-y-2">
+          <form method="post" action="{% url 'my_insights:company_list_save' %}" class="space-y-2">
+            {% csrf_token %}
+            <input type="hidden" name="id" value="{{ item.pk }}">
+            <label class="form-control block">
+              <span class="label text-sm">Name</span>
+              <input name="name" value="{{ entry.name }}" maxlength="60" class="input input-sm w-full" required
+                     title="{% if entry.used_by %}Rules read this list by its name, so it can't be renamed while they use it{% else %}The name rules show for this list{% endif %}">
+            </label>
+            <label class="form-control block">
+              <span class="label text-sm">One item per line</span>
+              <textarea name="text" rows="8" class="textarea textarea-sm w-full font-mono" placeholder="{{ entry.example }}"
+                        title="One item per line. A paste from Excel works (two columns).">{{ entry.text }}</textarea>
+            </label>
+            <div class="flex flex-wrap items-center gap-2">
+              <button class="btn btn-primary btn-sm" title="Save. Rules that use this list read it on their next run.">Save</button>
+            </div>
+          </form>
+          <form method="post" action="{% url 'my_insights:company_list_delete' item.pk %}" onsubmit="return confirm('Delete the list {{ item.name|escapejs }}?')">
+            {% csrf_token %}
+            <button class="btn btn-ghost btn-xs text-error" title="{% if entry.used_by %}Used by a rule: change those rules first{% else %}Delete this list{% endif %}"{% if entry.used_by %} disabled{% endif %}>Delete list</button>
+          </form>
+        </div>
+      </div>
+    </section>
+    {% endwith %}{% empty %}
+    <p class="text-sm text-base-content/70 lg:col-span-2">No lists yet. Make one below, e.g. this year's holidays or your cash limit.</p>
+    {% endfor %}
+  </div>
+
+  {{ examples|json_script:"list-examples" }}
+  <section class="card card-border bg-base-100" aria-labelledby="new-list-heading"
+           x-data="{ kind: '{{ new.kind|default:'holidays' }}', examples: JSON.parse(document.getElementById('list-examples').textContent) }">
+    <form method="post" action="{% url 'my_insights:company_list_save' %}" class="card-body gap-3 p-4">
+      {% csrf_token %}
+      <h2 id="new-list-heading" class="card-title text-base">New list</h2>
+      {% if new_problem %}<div role="alert" class="alert alert-soft alert-error py-2 text-sm">{{ new_problem }}</div>{% endif %}
+      <div class="grid gap-3 md:grid-cols-2">
+        <label class="form-control block">
+          <span class="label text-sm">Name</span>
+          <input name="name" value="{{ new.name|default:'' }}" maxlength="60" class="input input-sm w-full" required placeholder="e.g. Holidays 2026"
+                 title="A short name, e.g. Holidays 2026 or Limits">
+        </label>
+        <label class="form-control block">
+          <span class="label text-sm">It holds</span>
+          <select name="kind" x-model="kind" class="select select-sm w-full" title="Holidays: a date and a name. Limits: a name and an amount. Keywords: a word or phrase.">
+            {% for value, label in kinds %}<option value="{{ value }}"{% if value == new.kind %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+        </label>
+      </div>
+      <label class="form-control block">
+        <span class="label text-sm">One item per line</span>
+        <textarea name="text" rows="6" class="textarea textarea-sm w-full font-mono" :placeholder="examples[kind]"
+                  title="One item per line. A paste from Excel works (two columns).">{{ new.text|default:'' }}</textarea>
+      </label>
+      <p class="text-xs text-base-content/60" x-show="kind === 'holidays'">A date, a comma, then the name. Dates like 2026-08-15 or 15/08/2026 both work.</p>
+      <p class="text-xs text-base-content/60" x-show="kind === 'limits'" x-cloak>A name, a comma, then the amount, e.g. Cash limit, 20000. The Limit check can pick it.</p>
+      <p class="text-xs text-base-content/60" x-show="kind === 'keywords'" x-cloak>One word or phrase per line. The Keyword check looks for them.</p>
+      <div><button class="btn btn-primary btn-sm" title="Make the list">Make list</button></div>
+    </form>
+  </section>
+  {% include "my_insights/partials/idle_watch.html" %}
+</div>
+{% endblock %}

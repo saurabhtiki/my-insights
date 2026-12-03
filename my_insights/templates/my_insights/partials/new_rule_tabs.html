@@ -1,0 +1,9 @@
+{% comment %}New rule: ready-made checks or the AI. Needs `active` ("check" or "ai") and optional main.{% endcomment %}
+<div role="tablist" class="tabs tabs-border" aria-label="How to make the rule">
+  <a role="tab" href="{% url 'my_insights:rule_check_pick' %}{% if main %}?dataset={{ main.dataset_id }}{% endif %}"
+     class="tab {% if active == 'check' %}tab-active{% endif %}"
+     title="Fill in a small form, e.g. duplicates or amounts just below a limit. No AI or SQL needed.">🧩 Pick a check</a>
+  <a role="tab" href="{% url 'my_insights:rule_new' %}{% if main %}?dataset={{ main.dataset_id }}{% endif %}"
+     class="tab {% if active == 'ai' %}tab-active{% endif %}"
+     title="Describe anything else in plain words; the AI writes the check">✨ Ask AI</a>
+</div>

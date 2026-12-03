@@ -83,7 +83,7 @@ def test_note_values_follow_filters_and_clicks(board):  # noqa: F811
     assert ">₹ 450</span>" in html and ">90.00</span>" in html and "⚠ value removed" in html
 
     board.filters = [FilterItem("f1", "Branch", "", "in", ["MUM"])]
-    assert ">₹ 300</span>" in draw(workspace, board, NOTE).note_html
+    assert ">₹ 370</span>" in draw(workspace, board, NOTE).note_html
 
     board.filters = []
     click = dash.Click(1, "Branch", "", "text", "DEL", "Branch = DEL")
@@ -104,7 +104,7 @@ def test_a_note_value_brings_its_fields_to_the_filter_bar(board):  # noqa: F811
     assert "Branch" in dash.dashboard_fields(workspace, board)
     board.tiles[0].text = "[[Total]]"
     board.filters = [FilterItem("f1", "Branch", "", "in", ["MUM"])]
-    assert ">₹ 300</span>" in draw(workspace, board, 0).note_html
+    assert ">₹ 370</span>" in draw(workspace, board, 0).note_html
 
 
 def test_a_removed_query_only_breaks_its_own_spot(board):  # noqa: F811

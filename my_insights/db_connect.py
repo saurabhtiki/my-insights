@@ -386,6 +386,10 @@ class ServerReader:
     def message(self, error) -> str:
         return self.dialect.message(error, self.server)
 
+    def declared_kinds(self, table_name: str) -> dict[str, str]:
+        """Not read from a server: an empty server table's columns are shown as text."""
+        return {}
+
     def foreign_keys(self, table_names) -> list[tuple[str, str, str, str]]:
         wanted = set(table_names)
         if not wanted:  # e.g. Refresh or only an own query: no need to ask the server

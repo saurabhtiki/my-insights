@@ -1,0 +1,43 @@
+{% extends base_template %}
+{% block title %}Calculated fields · My Insights{% endblock %}
+{% block content %}
+{% include "my_insights/partials/idle_script.html" %}
+<div class="space-y-6" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+  {% with heading="Calculated fields" subheading="New columns made from a formula, e.g. Profit = [Sales] - [Cost]. Every query, chart and check on that dataset can use them like a normal column." %}
+    {% include "my_insights/partials/top_bar.html" %}
+  {% endwith %}
+
+  <ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-label="Datasets and their calculated fields">
+    {% for dataset in datasets %}
+    <li class="card card-border bg-base-100">
+      <div class="card-body gap-3 p-4">
+        <div class="min-w-0">
+          <h2 class="card-title truncate text-base" title="{{ dataset.name }}">{{ dataset.name }}</h2>
+          <p class="text-xs text-base-content/60">{{ dataset.columns|length }} columns</p>
+        </div>
+        {% if dataset.calculated %}
+        <ul class="space-y-1 text-sm" aria-label="Calculated fields of {{ dataset.name }}">
+          {% for field in dataset.calculated %}
+          <li class="truncate" title="{{ field.name }} = {{ field.formula }}">
+            <span class="font-medium">ƒ {{ field.name }}</span>
+            <span class="font-mono text-xs text-base-content/60">= {{ field.formula }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="text-sm text-base-content/60">None yet. Example: <code>Gross = [Basic] + [DA]</code></p>
+        {% endif %}
+        <div class="card-actions">
+          {% include "my_insights/partials/fields_button.html" with button_class="btn-primary btn-soft" %}
+        </div>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% include "my_insights/partials/idle_watch.html" %}
+  {# After a save or remove, closing the popup reloads this page so the lists above stay current. #}
+  <div id="fields-modal" x-data="{ changed: false }" @fields-changed.window="changed = true"
+       @close.capture="if ($event.target.id === 'fields-dialog' && changed) window.location.reload()"></div>
+</div>
+{% include "my_insights/partials/formula_script.html" %}
+{% endblock %}

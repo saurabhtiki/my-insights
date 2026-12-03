@@ -90,6 +90,7 @@ def link(request):
             request,
             workspace,
             False,
+            step="link",
             spec=spec,
             draft_id=draft_id,
             name=name,

@@ -18,7 +18,7 @@ from django.utils.html import format_html
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django_datatable import CHOICE, DATE, NUMBER, TEXT, YES_NO, Column, RowsTable, table_response
 
-from . import chart_views, charting, query_dataset, querying, sql_query
+from . import chart_views, charting, conf, query_dataset, querying, sql_query
 from .formula import AGGREGATES, FORMULA_KIND, FUNCTIONS
 from .query_dataset import QueryDatasetFailed
 from .querying import (
@@ -30,7 +30,7 @@ from .querying import (
     NUMBER_FORMATS,
     QueryFailed,
 )
-from .views import home_after_expiry, page_context, panel_response
+from .views import home_after_expiry, page_context, removed_response
 from .workspace import (
     FilterItem,
     GroupItem,
@@ -58,8 +58,8 @@ KIND_ICONS = {
     "text": ("Aa", "Text"),
 }
 SIGNS = [
-    ("+", "Add"),
-    ("-", "Subtract"),
+    ("+", "Add (a date + 30 = 30 days later)"),
+    ("-", "Subtract (a date - 7 = 7 days earlier)"),
     ("*", "Multiply"),
     ("/", "Divide (÷ by 0 gives a blank)"),
     ("(", "Open bracket"),
@@ -136,7 +136,9 @@ def query(request):
                 if problem:
                     formula |= {"open": True, "problem": problem}
                 else:
-                    notice = f"Saved calculated field “{formula['name']}”."
+                    notice = f"Saved calculated field “{formula['name']}”." + _rules_note(
+                        dataset, formula["original"] or formula["name"]
+                    )
                     if formula["original"] and formula["original"] != formula["name"]:
                         querying.rename_in_spec(spec, formula["original"], formula["name"])
             elif action.startswith("remove_formula:"):
@@ -286,6 +288,7 @@ def query(request):
             request,
             workspace,
             False,
+            step="query",
             **_screen_context(workspace, dataset, spec, catalog, plan, result, table, query_id),
             **chart_views.chart_context(
                 workspace, chart, chart_spec, chart_plan, built, chart_id, chart_name, query_id
@@ -507,19 +510,65 @@ def _remember_draft(workspace, draft_id: str, spec: QuerySpec) -> None:
 # ---------- what the template shows ----------
 
 
-def _screen_context(workspace, dataset, spec, catalog, plan, result, table, query_id) -> dict:
-    fields = [
+def _field_rows(workspace, dataset, catalog) -> list[dict]:
+    copies = _rule_copies(dataset) if any(i.calculated for i in catalog.values()) else {}
+    return [
         {
             "info": info,
             "icon": "ƒ" if info.calculated else KIND_ICONS[info.kind][0],
             "kind_label": KIND_ICONS[info.kind][1],
             "values_only": info.is_total,
-            "remove_confirm": _formula_remove_confirm(workspace, dataset, info.name)
+            "remove_confirm": _formula_remove_confirm(
+                workspace, dataset, info.name, copies.get(info.name, [])
+            )
             if info.calculated
             else "",
         }
         for info in catalog.values()
     ]
+
+
+def _rule_copies(dataset) -> dict[str, list[str]]:
+    """{calculated field: [rule names]}: rules that keep their own copy of a field."""
+    if not conf.get("ALLOW_EXCEPTIONS"):
+        return {}
+    from .rules import rules_with_copies  # rules → ai_assist → … ; kept lazy
+
+    return rules_with_copies(dataset.name)
+
+
+def _rules_note(dataset, name: str) -> str:
+    """Said after a field is changed: rules keep their own copy, so they don't change."""
+    rule_names = _rule_copies(dataset).get(name, [])
+    if not rule_names:
+        return ""
+    return (
+        " These rules keep their own copy and won't change: "
+        + ", ".join(f"“{rule}”" for rule in rule_names)
+        + ". Open a rule and press “Use the new formula” to update it."
+    )
+
+
+def _formula_context(fields: list[dict]) -> dict:
+    """What the calculated-field box (formula_box.html) needs besides the dataset."""
+    return {
+        "fields": fields,
+        # (name, help, which switch shows it: "row", "group" or "both")
+        "functions": [
+            (name, help_text, _function_mode(name)) for name, help_text in FUNCTIONS.items()
+        ],
+        "signs": [(sign, help_text, sign in GROUP_SIGNS) for sign, help_text in SIGNS],
+        # the IF builder offers tests that suit each field: "contains" for text, "before" for dates…
+        "field_kinds": {
+            f["info"].name: FORMULA_KIND.get(f["info"].kind, "text")
+            for f in fields
+            if not f["info"].error and not f["values_only"]
+        },
+    }
+
+
+def _screen_context(workspace, dataset, spec, catalog, plan, result, table, query_id) -> dict:
+    fields = _field_rows(workspace, dataset, catalog)
     group_targets = [(g.key, querying.group_label(g, catalog)) for g in spec.groups]
     value_targets = [(v.key, querying.value_label(v, catalog)) for v in spec.values]
     labels = dict(group_targets + value_targets)
@@ -596,10 +645,9 @@ def _screen_context(workspace, dataset, spec, catalog, plan, result, table, quer
             else [],
         }
     hidden = workspace.built_on_query(query_id) if query_id else set()
-    return {
+    return _formula_context(fields) | {
         "dataset": dataset,
         "spec": spec,
-        "fields": fields,
         "groups": groups,
         "across": across,
         "values": values,
@@ -618,17 +666,6 @@ def _screen_context(workspace, dataset, spec, catalog, plan, result, table, quer
         "row_count": len(result.rows) if result else 0,
         "row_cap": querying.row_cap(),
         "number_formats": NUMBER_FORMATS,
-        # (name, help, which switch shows it: "row", "group" or "both")
-        "functions": [
-            (name, help_text, _function_mode(name)) for name, help_text in FUNCTIONS.items()
-        ],
-        "signs": [(sign, help_text, sign in GROUP_SIGNS) for sign, help_text in SIGNS],
-        # the IF builder offers tests that suit each field: "contains" for text, "before" for dates…
-        "field_kinds": {
-            f["info"].name: FORMULA_KIND.get(f["info"].kind, "text")
-            for f in fields
-            if not f["info"].error and not f["values_only"]
-        },
         "aggregation_labels": {key: label for key, (label, _, _) in AGGREGATIONS.items()},
         # not the datasets made from this query: it can't ask about its own answer
         "all_datasets": [d for d in workspace.datasets.values() if d.dataset_id not in hidden],
@@ -636,8 +673,14 @@ def _screen_context(workspace, dataset, spec, catalog, plan, result, table, quer
     }
 
 
-def _formula_remove_confirm(workspace, dataset, name: str) -> str:
+def _formula_remove_confirm(workspace, dataset, name: str, rule_names=()) -> str:
     text = f"Remove the calculated field “{name}”?"
+    if rule_names:
+        text += (
+            " These rules keep their own copy and keep working: "
+            + ", ".join(f"“{rule}”" for rule in rule_names)
+            + "."
+        )
     queries = querying.queries_using(workspace, dataset, name)
     if queries:
         text += (
@@ -803,6 +846,59 @@ def formula_check(request):
     return render(request, "my_insights/partials/formula_check.html", {"check": check})
 
 
+@require_http_methods(["GET", "POST"])
+def dataset_fields(request, dataset_id: int):
+    """The Calculated fields popup of a dataset (on its card and its page): list, add, change,
+    remove. The fields belong to the dataset, so every query and check on it can use them."""
+    workspace, expired = current_workspace(request)
+    dataset = workspace.datasets.get(dataset_id) if workspace else None
+    is_htmx = request.headers.get("HX-Request") == "true"
+    if dataset is None:
+        target = home_after_expiry() if expired else redirect("my_insights:home")
+        return HttpResponse(status=204, headers={"HX-Redirect": target.url}) if is_htmx else target
+    if not is_htmx:  # opened as a page (a new tab): the popup lives on the dataset page
+        return redirect("my_insights:dataset", dataset_id=dataset_id)
+    formula = {"open": False, "problem": "", "name": "", "text": "", "original": "", "mode": ""}
+    notice = ""
+    with workspace.lock:
+        action = request.POST.get("action", "") if request.method == "POST" else ""
+        if action == "save_formula":
+            formula = _formula_form(request.POST)
+            problem = querying.save_formula(
+                workspace,
+                dataset,
+                formula["name"],
+                formula["text"],
+                formula["original"],
+                formula["mode"],
+            )
+            if problem:
+                formula |= {"open": True, "problem": problem}
+            else:
+                notice = f"Saved calculated field “{formula['name']}”." + _rules_note(
+                    dataset, formula["original"] or formula["name"]
+                )
+                formula = {**formula, "name": "", "text": "", "original": "", "mode": ""}
+        elif action.startswith("remove_formula:"):
+            removed = action.partition(":")[2]
+            if any(c.name == removed for c in dataset.calculated):
+                dataset.calculated = [c for c in dataset.calculated if c.name != removed]
+                notice = f"Removed calculated field “{removed}”."
+                logger.info("Calculated field removed from %s", dataset.name)
+        catalog = querying.field_catalog(dataset)
+        fields = _field_rows(workspace, dataset, catalog)
+    context = _formula_context(fields) | {
+        "dataset": dataset,
+        "formula": formula,
+        "notice": notice,
+        "calculated": [f for f in fields if f["info"].calculated],
+    }
+    response = render(request, "my_insights/partials/fields_dialog.html", context)
+    if notice:  # saved or removed: the Calculated fields tab reloads when the popup closes
+        response["HX-Trigger"] = "fields-changed"
+    return response
+
+
 @require_GET
 def filter_values(request):
     """The "is one of" tick list, searched for any value (not only the 500 most common)."""
@@ -863,6 +959,4 @@ def query_remove(request, query_id: int):
             charts = workspace.remove_query(query_id)
         if known:
             logger.info("Query %s removed with: %s", query_id, charts)
-    if request.headers.get("HX-Request") == "true" and request.POST.get("from") == "home":
-        return panel_response(request, workspace)
-    return redirect("my_insights:home")
+    return removed_response(request, workspace)

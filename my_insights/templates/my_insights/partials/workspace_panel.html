@@ -16,41 +16,8 @@
   {% include "my_insights/partials/recipe_card.html" %}
 
   {% if datasets %}
-  <section class="card card-border bg-base-100" aria-labelledby="dashboards-heading">
-    <div class="card-body gap-3 p-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="dashboards-heading" class="card-title text-base" title="Pages that put your saved charts, tables, KPI numbers and notes side by side">▦ Dashboards</h2>
-        <form method="post" action="{% url 'my_insights:dashboard_create' %}" class="join">
-          {% csrf_token %}
-          <input name="name" maxlength="100" placeholder="New dashboard name" aria-label="New dashboard name" class="input input-sm join-item w-48"
-                 title="e.g. Monthly review. Leave empty for “Dashboard 1”">
-          <button class="btn btn-sm btn-primary btn-soft join-item" title="Make a new, empty dashboard and add tiles to it">＋ New dashboard</button>
-        </form>
-      </div>
-      {% if dashboards %}
-      <ul class="flex flex-wrap gap-2" aria-label="Your dashboards">
-        {% for item in dashboards %}
-        <li class="flex items-center gap-1 rounded-field border border-base-300 bg-base-100 py-1 pl-3 pr-1 text-sm">
-          <a href="{% url 'my_insights:dashboard' item.dashboard_id %}" class="link link-hover max-w-56 truncate font-medium" title="Open this dashboard">{{ item.name }}</a>
-          <span class="badge badge-ghost badge-xs" title="Tiles on this dashboard">{{ item.tiles|length }}</span>
-          <button type="button" class="btn btn-ghost btn-xs btn-square text-error" aria-label="Remove {{ item.name }}"
-                  hx-post="{% url 'my_insights:dashboard_remove' item.dashboard_id %}" hx-vals='{"from": "home"}' hx-target="#workspace-panel" hx-swap="outerHTML"
-                  hx-confirm="Remove the dashboard “{{ item.name }}”? Its charts and queries are kept." title="Remove this dashboard (its charts and queries are kept)">✕</button>
-        </li>
-        {% endfor %}
-      </ul>
-      {% else %}
-      <p class="text-sm text-base-content/60">No dashboards yet. Save a few charts or queries, then make a dashboard to see them together.</p>
-      {% endif %}
-    </div>
-  </section>
-
+  <h2 class="text-lg font-semibold">Your datasets</h2>
   {% if can_link %}
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h2 class="text-lg font-semibold">Your datasets</h2>
-    <a href="{% url 'my_insights:link' %}" class="btn btn-sm"
-       title="Add details from one dataset to another, e.g. item names and prices to every sale">Link datasets</a>
-  </div>
   <div hx-get="{% url 'my_insights:link_suggestions' %}" hx-trigger="load" hx-swap="innerHTML" class="space-y-2"></div>
   {% endif %}
   <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -90,38 +57,9 @@
           <div><div class="text-lg font-semibold tabular-nums">{{ dataset.row_count|intcomma }}</div><div class="text-base-content/60">rows</div></div>
           <div><div class="text-lg font-semibold tabular-nums">{{ dataset.columns|length }}</div><div class="text-base-content/60">columns</div></div>
         </div>
-        {% if card.queries or card.charts %}
-        <ul class="space-y-1 border-t border-base-300 pt-2 text-sm" aria-label="Saved queries and charts">
-          {% for row in card.queries %}{% with saved=row.query %}
-          <li class="flex items-center gap-2">
-            <span class="text-base-content/50" aria-hidden="true" title="Saved query">▤</span>
-            <a href="{% url 'my_insights:query' %}?open={{ saved.query_id }}" class="link link-hover min-w-0 flex-1 truncate" title="Open this saved query">{{ saved.name }}</a>
-            {% if saved.spec.sql %}<span class="badge badge-neutral badge-xs" title="Written in SQL">SQL</span>{% endif %}
-            <button type="button" class="btn btn-ghost btn-xs btn-square text-error" aria-label="Remove {{ saved.name }}"
-                    hx-post="{% url 'my_insights:query_remove' saved.query_id %}" hx-vals='{"from": "home"}' hx-target="#workspace-panel" hx-swap="outerHTML"
-                    hx-confirm="{{ row.remove_confirm }}" title="Remove this saved query (and its charts)">✕</button>
-          </li>
-          {% endwith %}{% endfor %}
-          {% for row in card.charts %}{% with saved=row.chart %}
-          <li class="flex items-center gap-2">
-            <span aria-hidden="true" title="Chart">📊</span>
-            <a href="{% url 'my_insights:query' %}?chart={{ saved.chart_id }}" class="link link-hover min-w-0 flex-1 truncate"
-               title="Open this chart{% if row.query %} (follows the query “{{ row.query.name }}”){% else %} (keeps its own query){% endif %}">{{ saved.name }}</a>
-            {% if row.problem %}<span class="badge badge-warning badge-soft badge-xs cursor-help" title="{{ row.problem }} Open the chart to fix it.">check</span>{% endif %}
-            <button type="button" class="btn btn-ghost btn-xs btn-square text-error" aria-label="Remove {{ saved.name }}"
-                    hx-post="{% url 'my_insights:chart_remove' saved.chart_id %}" hx-vals='{"from": "home"}' hx-target="#workspace-panel" hx-swap="outerHTML"
-                    hx-confirm="Remove the chart “{{ saved.name }}”?" title="Remove this chart">✕</button>
-          </li>
-          {% endwith %}{% endfor %}
-        </ul>
-        {% endif %}
         <div class="card-actions items-center justify-between">
           <div class="flex flex-wrap gap-2">
             <a href="{% url 'my_insights:dataset' dataset.dataset_id %}" class="btn btn-sm" title="See each column's type, blanks and examples">Open profile</a>
-            <a href="{% url 'my_insights:query' %}?dataset={{ dataset.dataset_id }}" class="btn btn-sm btn-primary btn-soft" title="Ask a question of this data, e.g. Sum of Amount by Month">New query</a>
-            <a href="{% url 'my_insights:query_sql' %}?dataset={{ dataset.dataset_id }}" class="btn btn-sm btn-primary btn-soft" title="Write the question yourself in SQL, e.g. SELECT &quot;Branch&quot;, SUM(&quot;Amount&quot;) FROM &quot;{{ dataset.name }}&quot; GROUP BY 1. Read-only: your data can't change.">New SQL query</a>
-            <a href="{% url 'my_insights:query' %}?dataset={{ dataset.dataset_id }}&tab=chart" class="btn btn-sm btn-primary btn-soft" title="Draw a chart of this data, e.g. Sum of Amount by Month as columns">New chart</a>
-            {% if allow_ai %}<a href="{% url 'my_insights:ai' %}?dataset={{ dataset.dataset_id }}" class="btn btn-sm btn-secondary btn-soft" title="Ask in plain words, e.g. “monthly sales by branch”. The AI writes the SQL and you check the answer.">✨ Ask AI</a>{% endif %}
             {% if dataset.db_source %}
             <button type="button" class="btn btn-sm btn-accent btn-soft"
                     hx-post="{% url 'my_insights:dataset_refresh' dataset.dataset_id %}" hx-target="#workspace-panel" hx-swap="outerHTML" hx-disabled-elt="this"
@@ -151,3 +89,4 @@
   </div>
   {% endif %}
 </section>
+{% if panel_only %}{% include "my_insights/partials/step_tabs.html" with oob=True %}{% endif %}

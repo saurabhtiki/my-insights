@@ -1,206 +1,347 @@
-# Plan: Phase 11, Exceptions & Flags + SQL Ask AI (my-insights)
+# Plan: Phase 14, Simple step tabs
 
-**Status: 11a, 11b and 11c done** (631 tests pass; 11a: 53 tests in `tests/test_rules.py`, 11b: 46 in `tests/test_playbook.py`, 11c: 33 in `tests/test_sql_query.py` plus the Ask AI tests rewritten for SQL in `tests/test_ai_assist.py`).
-Note: re-uploading a file in the same session names it "sales (2)", which doesn't match rules on "sales": remove the old dataset first. (Phase 10 plan: `plan_phase10.md`.)
+Status: **Phase 14 done** (16 tests in `tests/test_step_tabs_14.py`, checked in the demo browser).
+
+## Why
+The home page held everything at once: upload, recipes, dashboards and dataset cards with about 7 buttons each, so new users couldn't tell what comes first.
+
+## What we built
+One row of numbered tabs on every page (`partials/step_tabs.html`, made by `views.step_tabs`):
+`1 Data · 2 Link · 3 Calculated fields · 4 Query & Charts · 5 Dashboards · 6 Exceptions`
+- Each tab has a count, e.g. `Data (2)`. Exceptions shows open tasks 🚩.
+- Tabs 2–5 are locked until data is loaded. Link stays locked until there are 2 datasets. Hovering explains why. Exceptions is always open (its rules and tasks are shared, even with no data).
+- A small **Next: … →** button points to the next open step.
+- New pages: `/fields/` (Calculated fields, the same ƒ popup), `/queries/` (saved queries and charts, plus New query / New chart / New SQL / ✨ Ask AI with a dataset picker), `/dashboards/`.
+- Dataset cards on Data keep only **Open profile, Refresh, Remove**. Link suggestions stay on Data as a nudge.
+- After a remove, the user goes back to the tab they were on (`views.removed_response`).
+- After an htmx upload, the tabs are sent out of band, so the counts and locks update without a reload.
+
+## Decisions (confirmed with the user)
+Numbered tabs on top (not a side menu). Locked until data. Ask AI is a button, not a tab. A Next button is shown. Exceptions has the sub-tabs Rules · Flagged · Tasks, and the playbook stays inside each rule.
+
+## 14d (done)
+**Flagged** sub-tab (`/exceptions/flagged/`): open and waived rows from every rule, most severe first, with a Dataset column. It reuses `views.flagged_table` (the dataset page's table, now for one dataset or all) and `flagged_row.html`. The badge shows open rows. The full row, waive and Make task stay on the rule's page.
+
+## Review fixes (after /code-review)
+- Query & Charts rows show which dataset they read, e.g. `Sales`.
+- New dashboard's "name taken" message has its own session key, so other pages' notices never show on tab 5.
+- The Exceptions tab badge reads "1 task" instead of 🚩 1, which looked like flagged rows.
+- The Calculated fields tab reloads only after a save or remove (the popup sends `HX-Trigger: fields-changed`).
+
+# Plan: Phase 13b + 13c, Calculated fields for the whole dataset, then the "Wrong calculation" check
+
+Status: **13b done** (18 tests in `tests/test_checks_13b.py`). **13c done** (19 tests in `tests/test_checks_13c.py`, checked in the demo browser).
+
+## Why
+People want to test sums in their data, for example:
+- `Total amount` should equal `Amount + Amount × Tax rate %`
+- `Gross` should equal `Basic + DA`
+- `Commission` should be 5% for product X, 10% for product Y, and 2% for everything else
+
+Today calculated fields can only be made inside **Build a query**, and checks can't see them.
+
+## What we found in the code
+- A calculated field already belongs to the **dataset** (`Dataset.calculated`), not to one query.
+  Every query on that dataset already sees it.
+- `formula.py`, `querying.save_formula`, rename handling and the "used by" warning
+  (`_formula_remove_confirm`) all exist and can be reused.
+- `sql_query._source` already turns a dataset into "its rows + its calculated fields as extra
+  columns". Checks can do the same thing.
+- **Checks don't read calculated fields** (`Writer._column` only looks at `dataset.columns`).
+- **Calculated fields live in the session (memory). Rules live in the database.** If a rule only
+  pointed to "Gross", it would break once the session ends. So a rule must keep **its own copy**
+  of every formula it uses.
+
+## Proposed decisions (to confirm)
+| # | Decision |
+|---|---|
+| 1 | A new **ƒ Calculated fields** button sits next to **New query / New SQL query** in both places they show: the dataset page (`dataset.html`) and the dataset card (`workspace_panel.html`). It opens a list: add, edit, remove. It saves to the same place as the button in Build a query, which stays. |
+| 2 | Both buttons open the **same** formula popup (`formula_dialog.html`). It is made standalone so it works outside the query form. |
+| 3 | Every check's column pickers and its **Only rows where** filter offer **per-row** calculated fields with an **ƒ** badge. Per-group fields (`SUM(...)`) are not offered: Ratio and Top already cover totals. |
+| 4 | When a rule uses a calculated field, the field's SQL is written into the rule's SQL, and its formula text is kept in `check_form`. The rule keeps running after the session ends, and its "required columns" are the real columns behind the formula. |
+| 5 | If you reopen a rule and the dataset's field has changed since, you see: "This rule uses its own copy of Gross = [Basic] + [DA]. The field is now … [Use the new formula]". Nothing changes by itself. |
+| 6 | Editing or removing a field warns about the rules too: "2 rules keep their own copy and won't change." |
+| 7 | New check **Wrong calculation 🧮** in "Wrong or missing data in a row", after Custom filter. |
+| 8 | Its form: **Column to check** (a number), **Should equal** (a formula box with chips, plus a "Use a saved field" dropdown that copies a formula in), **Allowed difference** (an amount, default 1) and optional **or %**, plus a **Treat blanks as 0** tick box. Also the usual Only rows where / Belongs to / Amount at stake. |
+| 9 | Starter buttons above the formula box: **A + B**, **A × rate %**, **Rate by type (IF)**. Each one fills in a pattern with the column names left for you to set. |
+| 10 | Flag message: "Total amount is 1,180 but Amount + Tax = 1,170 (off by 10)". Details hold Expected and Difference. Suggested name: "Total amount ≠ Amount + Tax". |
+| 11 | An **Also save as a calculated field** tick box saves the formula to the dataset, so queries can use it. |
+
+## How it works (example)
+1. Open the dataset **Payroll**, press **ƒ Calculated fields**, add `Gross = [Basic] + [DA]`.
+2. Go to Exceptions & Flags → New rule → Pick a check → **Wrong calculation**.
+3. Column to check = `Gross pay` (the column in the file). Should equal → Use a saved field → `Gross`
+   (the box fills with `[Basic] + [DA]`). Allowed difference = 1.
+4. The preview shows rows where `Gross pay` is wrong by more than 1: "Gross pay is 52,000 but
+   Basic + DA = 50,000 (off by 2,000)".
+5. Save. The rule keeps `[Basic] + [DA]` inside itself and runs every time new data is loaded.
+
+## What we build
+1. `views.py` / `urls.py`: dataset-page fields list (`datasets/<id>/fields/`), with add / edit /
+   remove reusing `querying.save_formula` and the remove confirm (with rules added). The popup is
+   made standalone, and the query screen keeps working.
+2. `checks.py`: the Writer knows the dataset's per-row calculated fields. `_column` accepts them,
+   `base()` adds them as columns of `__base`, the formula is kept in the form, and the real
+   columns are listed as required. The column pickers and filter show them with ƒ.
+3. `checks.py`: the `calculation` check + `_calculation` writer (the formula is compiled with
+   `formula.compile_formula`, and only per-row number formulas are allowed).
+4. `rule_check.html`: formula box, starter buttons, "Use a saved field", "Also save as a field",
+   and the "own copy differs" note on reopen.
+5. Tests: the fields page, checks on a calculated column, a rule still running after its field is
+   removed / the session is gone, Wrong calculation with tolerance, %, blanks and IFS commission.
+   Then docs (README, project.md, user guide) and the CLAUDE.md phase line.
+
+## Agreed (grilling round 1)
+- Split: **13b** = the fields button + checks can use calculated fields (decisions 1–6). **13c** = the Wrong calculation check (decisions 7–11).
+- Allowed difference default **1**. Blanks are **treated as 0** by default; with the tick box off, those rows are skipped.
+- Starter buttons: A + B, A × rate %, Rate by type (IF). The "Also save as a calculated field" tick box is off by default and asks for a name.
+
+## Agreed (grilling round 2)
+- The button shows a count when there are fields, e.g. **ƒ Calculated fields (2)**.
+- It opens a **popup on the same page** (card list or dataset page): a list of fields with Edit / Remove and **+ Add field**. Add / Edit opens the same formula box as in Build a query. On close you stay where you were and the count updates.
+
+## 13c in detail: Wrong calculation 🧮 (done)
+**Form** (in "Wrong or missing data in a row", after Custom filter):
+| Box | Example | Notes |
+|---|---|---|
+| Column to check | `Total amount` | number, text or date columns, and per-row ƒ fields |
+| Should equal | `[Amount] + [Tax]` | the formula box from Build a query (chips, functions). Starter buttons **A + B**, **A × rate %**, **Rate by type**. **Use a saved field** copies a field's formula in. Per row, and the same kind as the column. |
+| Allowed difference | `1` | and/or `%` (of the expected value) |
+| Treat blanks as 0 | ticked | off = rows with a blank are skipped |
+| Also save as a calculated field | not ticked | asks for a name |
+| Only rows where / Belongs to / Amount at stake | | as in every check |
+
+**Flags:** "Total amount is 1,180 but Amount + Tax = 1,170 (off by 10)". Details: Expected, Difference.
+Name: "Total amount ≠ Amount + Tax".
+
+**How it is built:** a new form-box kind `formula`. The writer compiles the text with
+`formula.compile_formula` against the dataset's columns + calculated fields (copies from 13b work
+the same), refuses per-group results or a kind that differs from the column, and for numbers writes
+`ABS(col − (formula)) > $allowed_difference`. The formula text is kept in the rule's form.
+
+**Agreed (13c round 1)**
+- Amount and % both filled in → flagged only when off by more than **both** (like the Limit check).
+- % is measured against the **expected value** (expected 1,000, 2% → up to 20 off is fine).
+- **Text and dates too**, not only numbers (details in round 2).
+- Blanks ticked: an empty "Column to check" is flagged ("0 vs 1,170"). Not ticked: the row is skipped.
+- Message: a saved field shows its name ("Commission rule = 250"); a typed formula is cut to ~60 characters.
+- Amount at stake defaults to **the difference**.
+
+**Agreed (13c round 2: text and dates)**
+- The formula must give the **same kind** as the column (number/number, text/text, date/date), else a
+  clear message: "Due date is a date, but this formula gives a number".
+- **Text:** match ignores capitals and spaces at the ends ("Delhi" = "delhi "). No allowed difference.
+- **Dates:** allowed difference in **days** (default 0), no %. "Due date is 15 Oct but Bill date + 30 =
+  14 Oct (off by 1 day)".
+- **Blanks:** numbers → 0 (tick box), text → empty text (tick box "Treat blanks as empty"). Dates: a blank
+  checked date is flagged when the expected date is known; a blank date inside the formula skips the row.
+- Amount at stake: the difference for numbers; **nothing** by default for text and dates.
+
+**What we build**
+1. `checks.py`: `formula` box kind, the `calculation` check and its writer, message, name.
+2. `check_views.py` + `rule_check.html`: show the formula box (reuse `formula_box` / `formula_script`)
+   with starter buttons and "Use a saved field"; "Also save as a calculated field" with a name box.
+3. Tests: plain sum, % rate, IFS commission, text match (case/spaces), date + days, allowed difference (amount, %, both), blanks on/off,
+   a bad or per-group formula refused, saved as a field, rule runs after the session is gone.
+4. Docs (README, project.md, user guide) and the CLAUDE.md phase line.
+
+---
+
+# Plan: Phase 13a, Custom filter check (and Row check becomes "Wrong format")
+
+## Why
+"Row check" did two jobs: format tests (GSTIN, PAN …) and "flag rows where Amount > 20000".
+People looking for a plain filter did not find it there.
+
+## Decisions (agreed with the user)
+| # | Decision |
+|---|---|
+| 1 | New card **Custom filter**, first in "Wrong or missing data in a row". Its form is only **Flag rows where** (plus the usual Belongs to / Amount at stake). At least one test is needed. |
+| 2 | **Row check** is renamed **Wrong format** and is about formats only: column and format are required. |
+| 3 | Every check, Wrong format included, keeps the optional **Only rows where** box (to narrow it down). |
+| 4 | Saved rules made from the old Row check with tests but no format reopen as Custom filter (a data migration changes their kind). Old ones with a format stay Wrong format; their tests now show under "Only rows where" and flag the same rows. |
+
+## What we build
+1. `checks.py`: add the `custom` check + `_custom` writer; make `row` format-only; group order.
+2. Migration `0006`: old `row` rules with no format → `custom`.
+3. `rule_check.html`: start with one empty test and no "(optional)" for Custom filter.
+4. Tests, docs (README, project.md, user guide), CLAUDE.md phase.
+
+---
+
+# Plan: Phase 12, Ready-made checks (exception rules from forms, no SQL, no AI)
 
 ## Context
-Users want the app to point out odd data on its own, for example "sale price is 15% below the
-item's 3-month average" or "cash balance is negative". They describe it in plain English, the AI
-writes the SQL, they check it, save it as a rule, and the rule then runs without AI each time
-the data loads. Each rule can have a playbook that turns flagged rows into tasks.
-The full requirements are in `Downloads/exception-flags-requirements.md`, and they will be copied
-into `docs/project.md` as item 8. Once the better AI screen exists, it also replaces today's Ask AI
-in the query builder.
+Auditors want common exceptions without writing SQL or using AI, for example "cash payments just below
+₹20,000" or "duplicate supplier bill no.". The user's Word file (`Documents/exceptions.docx`) lists
+20 kinds of checks, each built from a small form.
+Today a rule is stored SQL with `$settings`, and runs, flags, waive, playbooks and tasks work no matter
+who wrote the SQL. So each form only has to **write the SQL for the user**. Everything after the
+preview stays the same.
 
-## Decisions (agreed in grilling)
-| # | Topic | Decision |
+## Decisions (grilling round 1, all accepted)
+| # | Decision |
+|---|---|
+| 1 | Three parts: 12a, 12b, 12c, as listed below. The checks are **general purpose**: names are generic, and audit words appear only as examples. |
+| 2 | A rule made from a form remembers the form. Edit SQL or Refine with AI turns it into an SQL rule for good, after a warning. |
+| 3 | New rule shows **Pick a check** (first) and **Ask AI**. Checks work with AI off. |
+| 4 | What gets flagged: a single row → the row. A group → the group value. A gap → the missing number. A duplicate → every row in the set, with "same as …". A fuzzy match → one flag per pair "A ↔ B". |
+| 5 | Every form has an optional "Only rows where" filter. |
+| 6 | % and amount thresholds are both optional. If both are filled in, a row is flagged only when it crosses both. |
+| 7 | The as-on date is blank (= the latest date in that column) or a typed date. |
+| 8 | Company lists (holidays, limits, keywords) live on one shared page, and rules read them live on every run. |
+| 9 | Auto outlier: median ± k × typical spread, with Low / Medium / High = 4 / 3 / 2.5. Groups with fewer than 5 rows are skipped. |
+| 10 | Fuzzy: cleaned names, 85% similarity by default. Over 5,000 names → "add a filter". |
+| 11 | Built-in formats: GSTIN, PAN, IFSC, email, mobile number, plus a custom pattern. |
+| 12 | Budgets: upload them as a small dataset (no typed grid). |
+| 13 | The form suggests a name and writes a plain explanation, and both can be edited. |
+| 14 | The preview has **Open as SQL query**, which opens the check's SQL on the 11c SQL screen (to chart, add to a dashboard or export). No copy is kept. |
+| 15 | No currency is built in: forms say "amount", and numbers are stored plain. ₹ appears only in example text. |
+| 16 | "Only rows where" reuses the query builder's filter boxes and `querying._row_condition`. |
+
+## How it works (example: Limit check)
+1. Go to Exceptions & Flags, press **New rule**, then **Pick a check**. A grid of check cards appears,
+   each with an example. Pick **Limit check**.
+2. Fill in the form. Column dropdowns only offer the right kind of column (numbers for amount, dates for date):
+   - Amount = `Amount`
+   - Limit = 20,000
+   - Just below within 5 %
+   - Only rows where Mode = Cash
+   - Splitting test: same party, same day
+3. **Build** writes the SQL, with numbers as `$settings` and column names quoted. It also writes a
+   plain explanation and a suggested name. It then shows the same preview as today ("flagged 12 of 4,300").
+4. **Save** makes a normal Rule, with its kind and form values kept. Reopening the rule opens the form.
+   **Edit SQL** or **Refine with AI** turns it into a plain SQL rule (one way only, after a warning).
+5. It works with AI turned off.
+
+## What we build
+1. **`my_insights/checks.py` (new):** the check registry. Each check kind has:
+   - a title, help text and examples;
+   - its form fields (dataset or column pickers filtered by kind, numbers, choices, an optional "Only rows where" condition);
+   - `build(form, datasets) -> (sql, settings, columns, explanation, name)`.
+   It reuses `querying._row_condition` for conditions, `quote()` for names, and `rules.sources` with `_row_key`.
+2. **`models.py`:** add `Rule.check_kind` (blank = AI or SQL rule) and `Rule.check_form` (JSON), plus a migration.
+   Add `CompanyList` (12b): holidays, limits and keyword lists, shared site-wide.
+3. **`rules.py`:** `RuleDraft` gets `check_kind` and `check_form`; `new_draft` and `save_rule` carry them,
+   and a version is kept as today.
+4. **`rule_views.py` + templates:**
+   - a chooser (Pick a check / Ask AI);
+   - the check grid;
+   - one generic form partial driven by the registry (htmx: Build → the existing preview partial);
+   - the Company lists page (12b);
+   - a "Form" badge in the rules list.
+5. **Docs:** `docs/project.md` gets a new item 9 with the check list. `docs/plan.md` gets this plan,
+   and the old one moves to `docs/plan_phase11.md`.
+
+## Phases
+**Status: 12a done** (26 tests in `tests/test_checks.py`, checked in the demo browser). The "Only rows
+where" box offers fixed tests only: "this month" style dates are left out, because a saved rule runs
+again later. Values for "is one of" are typed, separated by commas. Rule edit also gained
+**Run my SQL** (hand-edited SQL) for any rule draft.
+- **12a:** the framework and 8 checks: Row (incl. formats GSTIN/PAN/IFSC/email + custom pattern),
+  Compare, Duplicate (incl. closeness), Sequence gap, Cross-dataset match, Limit (+ splitting),
+  Missing value, and Date/time (weekends, last N days of the period, date A before B).
+- **12b (done:** 19 tests in `tests/test_checks_12b.py`, checked in the demo browser; Outlier is auto
+  only, and Compare gained "most common value"**):** Company lists (holidays, limits, keywords) plus Trend, Top N / concentration, Round amount,
+  Ratio, Ageing, Outlier (auto + manual), Keyword, and holidays in Date/time.
+- **12c:** these checks work on any column, not only "party". The audit words appear only as examples:
+  - **New value**: a value seen for the first time (or in its first N days) with a big amount.
+    Examples: a new vendor, item or account.
+  - **Quiet then active**: no rows for N months, then a big amount. Examples: a dormant vendor or customer.
+  - **Opposite entry**: a matching opposite row within N days. Examples: a reversal or credit note,
+    money in and out on the same day.
+  - **Same value in two columns**: two columns hold the same value. Example: maker = approver.
+    This check also covers the time window (rows after 9 pm).
+  - **Shared value**: one value used by two different records, optionally across two datasets.
+    Examples: the same bank account for two vendors, or a vendor and an employee.
+  - **Fuzzy name match**.
+
+## 12b in detail (done)
+**Company lists page** (new menu item under Exceptions & Flags). Three kinds of list, typed one item per line:
+- Holidays: `2026-08-15, Independence Day`
+- Limits: `Cash limit, 20000`
+- Keywords: `cash`, `adjustment`, `write off`
+A rule that uses a list reads it fresh on every run, so changing "Cash limit" to 10,000 changes every rule
+that uses it. A list that a rule uses cannot be deleted (the page names those rules). Changes go to the audit log.
+How: before a run, each list becomes a tiny table (e.g. `list_holidays`) that the rule's SQL joins, and a picked
+limit is a setting whose value is read from the list at run time. So Edit SQL and Open as SQL query keep working.
+
+**New checks** (all with the "Only rows where" filter):
+| Check | Form | Flags |
 |---|---|---|
-| 1 | Storage | Rules, playbooks, runs, exceptions, tasks and the audit log go in the Django DB (new models). An exception keeps only row_id, group, amount, message and details, never the whole row. Data loaded in DuckDB stays in memory as today. |
-| 2 | Phases | **11a** rules, **11b** playbook and tasks, **11c** SQL Ask AI in the query builder. Each phase is built, tested and reviewed on its own. |
-| 3 | AI writes SQL | It writes SQL for rules (11a), and for the query builder too (11c). Every query is checked before it runs: one read-only SELECT, only loaded datasets, a timeout. |
-| 4 | Sample rows | Off by default. A tick box sends 5 sample rows, and the user can untick sensitive columns. |
-| 5 | Tab | Two top-level tabs: **Dashboards** (today's home, datasets, dashboards) and **Exceptions & Flags**. |
-| 6 | Builder SQL | The AI always answers with SQL (11c). An SQL query can be run, edited by hand, charted, saved, put on a dashboard and kept in recipes, and dashboard filters apply too (filtered at the tables; see 11c decision 4). |
-| 7 | row_id | The user picks a key once per dataset (e.g. `Invoice no`, or `Invoice no + Line`). With no key, the row number is used and a warning is shown. |
-| 8 | Users | Created, approved and waived by come from the host's logged-in user (or "anonymous"). Assign to is free text, with suggestions from names used before. No new roles. |
-| 9 | Sharing | Everyone on the site sees the same rules and tasks. |
-| 10 | Run when | A rule belongs to a dataset **by name** (e.g. "Sales"). Loading or refreshing that dataset runs its active rules with no AI, and a **Run all** button does the same. A missing column puts the rule in "needs attention", never "0 flagged". |
-| 11 | Highlight | A new **Flagged** tab on the dataset page lists only flagged rows, coloured by severity, with the reason on hover and filters by rule or severity. Flagged rows in the first-100 preview are coloured too. |
-| 12 | Old Ask AI | Replaced in 11c by the SQL Ask AI. Notes for AI and the 5-question memory stay. The builder boxes stay for hand-made queries. |
-| 13 | Sending | Nothing is sent to other systems. A task's template is filled in for the user to copy, and its rows can be exported as CSV. "Approval needed" means the task can't be started or closed until someone approves it. |
-| 14 | Row cap | No cap on flagged rows saved per run (the user's choice). We log the count and show it. |
+| Trend | group by + measure + period (month / quarter / year) + compare with (previous period, same period last year, budget dataset, or falling N periods in a row) + threshold (% and/or amount) | one flag per group + period, e.g. "Item A, Aug 2026: 1.2 L vs 1.6 L last month (−25%)" |
+| Top N / share | group by + measure + "any group above X% of the total" or "the top N groups" | the group, with its share |
+| Round amount | amount + multiple of (1,000 / 10,000 / typed) + optional "at least" amount | the row |
+| Ratio | column A ÷ column B, per row or per group (totals) + above / below / outside a range | the row or the group |
+| Ageing | date + as-on date (blank = latest) + older than N days | the row, with its age in days |
+| Outlier (auto) | amount + optional group + sensitivity Low / Medium / High | the row, with the group's normal range |
+| Keyword | one or more text columns + a keyword list and/or typed words | the row, with the word found |
+| Date check (more) | new test "on a holiday" + a tick "also holidays" on the weekend test | the row |
+| Limit check (more) | the limit can be typed or picked from company limits | (as today) |
 
-## Phase 11a: rules (build first)
-**The flow, with example 1 ("price 15% below 3-month avg"):**
-1. In the Exceptions & Flags tab, press **New rule**. Pick the dataset(s), and optionally pick key columns and add notes ("use net_price, skip returns"). Tick sample rows only if you want them sent. Type the rule.
-2. The AI answers in JSON with:
-   - the SQL;
-   - a plain explanation;
-   - named settings (`months = 3`, `pct = 15`, written as `$months` and `$pct` in the SQL);
-   - the columns it needs;
-   - or a clarifying question.
-3. The SQL is checked, then run. The screen shows the SQL, the explanation, "rows checked 12,400 · flagged 37", sample flagged rows and a few unflagged rows for comparison.
-4. You can **Refine** ("ignore invoices below 1,000"), which sends the old SQL and the new instruction to the AI. You can also change the settings in a small form (3 → 6 months) without the AI.
-5. **Save**: give a name, scope, severity and the active flag. The rule gets version 1, and any later edit makes a new version.
+**12b decisions (grilling round 1, all accepted)**
+| # | Decision |
+|---|---|
+| 1 | Company lists are typed one item per line in a text box (paste from Excel works). |
+| 2 | Outlier is auto only. Compare check gains "median" and "most common value". |
+| 3 | Trend flags every period that crosses (key = group + period); use the filter to limit the months. |
+| 4 | Trend: a period with no rows counts as 0. |
+| 5 | Trend measure: total, count, average, A ÷ B, or margin (A − B) ÷ A. No typed formulas. |
+| 6 | Budget dataset = group column + date column (any date in the month) + amount column. |
+| 7 | Ageing has no "settled" field; use the filter (e.g. Paid date is blank). |
+| 8 | Ratio skips rows or groups where B is 0 or blank. |
+| 9 | Keyword: case ignored, whole words; a tick allows "part of a word". |
+| 10 | Top N: "any group above X% of total", or "top N groups" (optional "only if their share is above X%"). |
+| 11 | Outlier: if the usual spread is 0, use the average distance instead; all values equal → nothing flagged. |
+| 12 | A "Company lists" button on Exceptions & Flags, plus a small link beside each list picker. |
+| 13 | Build order: Company lists → holidays and limits → the 7 checks; tests per check; browser check at the end. |
 
-**Running:** on load or refresh, and on Run all, the app runs the stored SQL with the stored settings. It saves a Run row, adds new exceptions, and marks the ones that no longer break the rule as **cleared**. Waived ones stay waived. A failed run is shown as failed.
-
-**Waive:** pick exceptions and give a reason (required). The audit log records who and when.
-
-## Phase 11b: playbook and tasks
-- Actions are ordered as if / else-if / otherwise. Each action has: a condition (column op value, combined with AND/OR, ops `= != > >= < <= IN, NOT IN, BETWEEN, IS NULL, contains`), the task, the grouping (all rows / per group / per row), group by, assign to, due days, approval, and a template.
-- You can describe the playbook in plain English. The AI turns it into these fields once and you confirm. Conditions are stored as settings and checked in Python, never as SQL.
-- A preview shows the split: "12 rows → action 1, 30 → otherwise".
-- After each run, tasks are made in code with no AI. Cleared rows drop out of open tasks, and a task closes when all its rows are done or waived.
-- You can also make a task by hand from selected flagged rows.
-- My tasks / All tasks lists. Each task shows its rows, a CSV export and the filled template.
-
-### 11b decisions (agreed in grilling)
-| # | Topic | Decision |
+## 12c in detail (done: 12 tests in `tests/test_checks_12c.py`, checked in the demo browser; Fuzzy name match is called "Similar names" on screen)
+All six checks have the "Only rows where" filter and work on any column.
+| Check | Form | Flags |
 |---|---|---|
-| 1 | Where | A **Playbook** section on the rule's page, saved on its own. Changing it does not bump the rule version, and the change goes into History. |
-| 2 | Two ways | **✨ With AI**: describe it in words, and the AI fills the form once. **✍ Without AI**: fill the form yourself. Both end in the same form, checked before saving (columns exist, values fit their type, e.g. amount is a number). |
-| 3 | Repeat runs | One open task per rule + action + group. New rows join that open task, and a new task is made only once the old one is closed. |
-| 4 | Row states | A row in a task is **open**, **done**, **waived** (reason required, which also waives the flag) or **cleared** (the data was fixed). The task closes on its own when no open rows are left. |
-| 5 | Once only | A row goes into a task once. It is tasked again only if it **cleared** and later came back. |
-| 6 | Approval | The task waits in **Waiting for approval**, and its rows can't be marked done until someone approves it. Any logged-in user may approve, and who and when are recorded. |
-| 7 | Lists | There are two sub-tabs in Exceptions & Flags: **Rules** and **Tasks**. Tasks filters: Mine / All, status, overdue, rule and assignee. "Mine" means "Assign to" matches the login name or full name. Overdue tasks are shown in red. Nothing is sent (no email). |
-| 8 | By hand | Tick flagged rows on the rule page, then **Make task** with a title, assignee and due date. Rows already in an open task are skipped, and the app says so, e.g. "2 rows skipped: already in task #14". |
-| 9 | Template | Placeholders: `{group} {count} {total} {rows} {due} {assignee} {rule}`. The task page shows it filled in, with **Copy** and a CSV of the rows. There is no AI "improve wording" in 11b. |
-| 10 | Playbook changed | Open tasks stay as they are, and the assignee can be changed per task. The new playbook applies from the next run. |
-| 11 | Rule deleted | Its tasks are deleted too, and the confirm box says so: "…40 flagged rows and 3 tasks". |
-| 12 | Title | Automatic: "Investigate: Customer A", or "Review: all rows". It can be renamed on the task page. |
-| 13 | Preview + save | Before saving, a preview shows how today's open rows would split ("12 → action 1 (5 tasks) · 30 → otherwise (1 task) · 3 → no task"). Saving makes the tasks for today's open rows straight away. |
+| New value | value column + date + "its first N days" + optional "amount at least" | each row in a value's first N days, e.g. "New: first seen 3 Aug 2026, 2.4 L on day 2" |
+| Quiet then active | value column + date + quiet for N months + optional "amount at least" | the row that ends the quiet spell, e.g. "Nothing for 7 months, then 3.1 L" |
+| Opposite entry | match on columns + amount + within N days + opposite = minus amount, or a type column (Dr/Cr) | each row of the pair, with "opposite of row 123, 2 days later" |
+| Same value in two columns | column A + column B + same / different + ignore case and spaces | the row |
+| Shared value | shared column (e.g. bank a/c) + owner column (e.g. vendor), optionally a second dataset | one flag per shared value, listing its owners |
+| Fuzzy name match | name column, optionally a second dataset + similarity % (85) + words to ignore | one flag per pair "A ↔ B (92%)" |
+| Date check (more) | new test "time outside 09:00 – 21:00" (a range may cross midnight, e.g. 21:00 – 06:00) | the row |
 
-### What we build (11b)
-1. **Models and migration `0002_playbook.py`:**
-   - `PlaybookAction`: rule, order, condition JSON, is_otherwise, task, grouping (all / group / row), group_by, assign_to, due_days, needs_approval, template.
-   - `Task`: rule, action (null when made by hand), group key, title, assign_to, due_date, status (waiting_approval / open / closed), approved_by and approved_at, created_by, dates.
-   - `TaskItem`: task, flag, status (open / done / waived / cleared), done_by and done_at. The rule that a flag sits in only one open task is kept in code.
-2. **`my_insights/playbook.py` (new):**
-   - `check_actions(actions, columns)`: checks the column names, the operators and the value types.
-   - `matches(condition, flag)`: a pure-Python check on the row's fields (row_id, group_value, amount, message, details and the `extra` columns).
-   - `split(rule)` builds the preview counts, and `apply(rule, by)` makes or extends tasks and closes finished ones. It runs after each rule run and when the playbook is saved.
-   - `ask_playbook(...)` asks the AI and reuses `ai_assist._call`. The answer is only used to fill the form.
-3. **Changes to `rules.py`:**
-   - After `_save_flags`, call `playbook.apply`.
-   - Waive and clear update the task items, and closing a task follows from that.
-   - Deleting a rule removes its tasks.
-4. **Views and templates:**
-   - A playbook section on the rule page: the action list, the With AI / Without AI tabs, the preview and save.
-   - A Tasks list built with django-datatable (filters, CSV).
-   - A task page: rows (done / waive), approve, rename, change assignee and due date, the filled template with Copy, and the row CSV.
-   - Make task from ticked flagged rows.
-   - Sub-tabs Rules / Tasks.
-5. **Docs:** update `docs/project.md` item 8, the README, and "Current phase" in `CLAUDE.md`.
+**12c decisions (grilling round 1, all accepted)**
+| # | Decision |
+|---|---|
+| 1 | New value: values first seen in the data's first month don't count, or type a "first seen on or after" date. |
+| 2 | New value: the amount is per row (e.g. any row of 1 L or more in a value's first 30 days); blank = every row in those days. |
+| 3 | Quiet then active: flag the first row after the quiet spell, e.g. "Nothing for 7 months (last on 2 Jan 2026), then 3.1 L"; the amount is optional. |
+| 4 | Opposite entry: amounts cancel out (5,000 and −5,000), or a type column (Dr / Cr) with the same amount; optional "within ±X". Each row of the pair is flagged; a row with several opposites lists up to 5. |
+| 5 | Two columns: same / different, plus "ignore case and spaces". Time of day moves to the Date check. |
+| 6 | Shared value: one flag per shared value listing its owners; with a second dataset, "Vendor A (Vendors) ↔ Ram (Employees)". Case and spaces ignored. |
+| 7 | Fuzzy: "% of letters the same" (edit distance), on cleaned names (lower case, no punctuation, typed words to ignore). Names under 4 letters are skipped; exact repeats are not flagged. |
+| 8 | Fuzzy: within one dataset or across two; one flag per pair; over 5,000 names → "add a filter". |
+| 9 | Time test needs a column with a time part; a date-only column gives a clear message. |
+| 10 | Build order: the 6 checks in table order, then the time test; tests per check; a browser check at the end. |
 
-### Tests (11b), with a fake AI
-- **The requirements' acceptance checks:**
-  - #4 per customer → one task per customer with the right rows.
-  - #5 all rows → one task.
-  - #6 a cleared row drops out, and the task closes when no rows are left.
-  - #7 an approval task can't be worked until it is approved.
-  - #9 `amount > 100` + otherwise go to the right branches.
-  - #10 `department IN (A,B,C)` with no otherwise → the other rows get no task.
-- A second run adds rows to the open task, and a done row is not tasked again.
-- Making a task by hand skips rows that are already tasked.
-- The playbook check refuses an unknown column or a text value for amount.
-- The AI form-fill path works with the fake AI, and the hand-filled path works without the AI.
-- Deleting a rule removes its tasks, and the template fills in correctly.
-- A browser check of the playbook, tasks, approve and done.
-
-## Phase 11c: SQL Ask AI in the query builder
-Example: "sales by branch this year" → the AI writes
-`SELECT Branch, SUM(Amount) AS Sales FROM Sales WHERE YEAR(Date) = 2026 GROUP BY Branch`,
-with a plain explanation and the result. You save it, chart it and put it on a dashboard like any query.
-
-### 11c decisions (agreed in grilling)
-| # | Topic | Decision |
-|---|---|---|
-| 1 | Two kinds | A saved query is **Builder** (today's boxes) or **SQL** (an SQL box), with an "SQL" badge in lists. Old queries and recipes work unchanged. |
-| 2 | One way | SQL never turns back into builder boxes. |
-| 3 | Hand SQL | A **New SQL query** button lets users type SQL without AI (works even with `ALLOW_AI = False`). The same check applies: one SELECT, loaded tables only, time limit. |
-| 4 | Dashboard filters | Filter the **tables first**: Branch = Pune makes the SQL run on Pune rows only (`WITH "Sales" AS (SELECT * FROM ds_3 WHERE Branch = ?)`). If no used table has the column, the tile says "Not filtered by Branch". This replaces the earlier "wrap the result" idea. |
-| 5 | Charts | The default x is the first text or date column, and number columns are the values. The user can change type, x, series and shown values. A date x gives a line chart. |
-| 6 | Click-to-filter | Works only when the chart's x column has the same name as a real table column. Otherwise the click does nothing, and a tooltip says why. |
-| 7 | KPI / note values | Use a chosen number column from the **first row**. A warning "KPI uses the first row only" shows if the query returns more rows. |
-| 8 | Joins | Allowed. The query belongs to every table it uses, and removing one removes the query. |
-| 9 | Calculated fields | Shown to SQL as normal columns. A renamed field is not rewritten in SQL, and the query shows which column is missing. |
-| 10 | $settings | None in SQL queries (rules only). |
-| 11 | Limits | New `QUERY_RUN_SECONDS = 30`. The screen shows up to `PREVIEW_ROW_CAP` rows, and export uses the export cap. |
-| 12 | Recipes, query → table | Recipes store the SQL plus its table map. On load each SQL is checked, and a missing column stops the whole load (all or nothing). "Make a table from this query" works for SQL. |
-| 13 | Ask AI screen | Pick tables (default: the one you came from), with an opt-in "send 5 sample rows" tick and sensitive columns unticked. **Refine** sends the old SQL plus the new instruction. The AI can ask a question back. Notes for AI and the 5-question memory stay. `to_draft` (fill the boxes) is removed. |
-| 14 | Table renamed | The query keeps a map {name in SQL → table id}, so `FROM Sales` keeps working after a rename to "Sales 2025". The SQL box notes "Sales is now called Sales 2025". Recipes use the same map. |
-| 15 | Number look | Column type (number, date, text) comes from DuckDB. Numbers get thousands separators, and table filters work by type. There's no per-column format screen. |
-| 16 | Name | The AI suggests a name (e.g. "Sales by branch"), and the user can change it. Hand SQL gets "SQL query 1", "SQL query 2"… |
-
-### What we build (11c)
-1. **`workspace.py`:**
-   - `SqlSpec(sql, tables: {name in SQL: dataset_id})` and `SavedQuery.sql: SqlSpec | None` (spec or sql, never both).
-   - `queries_of`, `sources_of`, `built_on_query` and `remove_dataset` look at every table the SQL uses.
-2. **`sql_query.py` (new):**
-   - `sources(workspace, tables, filters)` gives `{name: "SELECT *, <calc fields> FROM ds_N [WHERE dashboard filters]"}`.
-   - `run(workspace, sql_spec, filters, cap)` uses `sql_check.run` with `QUERY_RUN_SECONDS` and returns a `QueryResult` with `ResultColumn`s typed from DuckDB.
-   - Also: the table map from names, renamed-table notes, and a `fields_used` guess for recipes and dashboards.
-3. **AI (`ai_assist.py`):**
-   - New SQL `INSTRUCTIONS`. The answer is `{sql, explanation, name, chart_type?}` or `{question}`.
-   - It reuses `rules.describe` (samples and hidden columns), the notes and the 5-question history.
-   - `to_draft` and the builder JSON checks are removed. Drafts become `SqlDraft`s.
-4. **Query screen (`query_views.py` + templates):**
-   - SQL mode: an SQL box, Run, explanation, a results table (django-datatable), the chart tab, Save, Refine and the follow-up question box.
-   - A **New SQL query** button, and an "SQL" badge in lists.
-5. **Charts (`charting.py`):** `default_chart` and `build_chart` take an SQL result: keys are column names, and x, series and values are picked from the result columns.
-6. **Dashboards (`dashboard.py`):**
-   - `tile_source` and `tile_query` branch for SQL: filters go into the table sources, and skipped filters are reported.
-   - Click-to-filter works only on matching names, and the KPI and note values read the first row.
-7. **Export, query → table, recipes:** CSV/Excel stream the checked SQL. `query_dataset._fill` runs the SQL. Recipe version 2 holds `sql` + `tables`, version 1 recipes still load, and the remaps on apply plus a dry run are all-or-nothing.
-8. **`conf.py`:** `QUERY_RUN_SECONDS = 30`. The `ALLOW_AI` comment is updated (the AI writes SQL).
-9. **Docs:** README (Ask AI writes SQL, and the sample-rows opt-in), `docs/project.md` item 7, and CLAUDE.md current phase.
-
-### Tests (11c), with a fake AI
-- Ask → SQL + explanation + result, refine, a question back, the 5-question memory, and notes sent. Samples are sent only when ticked, and hidden columns never.
-- Hand SQL works with `ALLOW_AI` off. INSERT, unknown tables and file functions are refused. A slow SQL stops at the time limit.
-- Save, reopen, edit and the "SQL" badge. A join query is removed when either table is removed.
-- A calculated field is usable. A renamed table keeps working with a note, and a renamed calc field gives a clear error.
-- Chart defaults (text x → column, date x → line), and changing x, series and values.
-- Dashboard: Branch = Pune changes the totals. The "Not filtered by X" note, click-to-filter on a matching name, and the KPI first-row warning.
-- CSV/Excel export, query → table, a recipe round trip (v2), a v1 recipe still loads, and a missing column stops the load.
-- Old builder queries, charts and dashboards still pass (the whole suite).
-- A browser check with the fake AI: ask, save, chart, dashboard filter.
-
-## What we build (11a)
-1. **`my_insights/models.py` + migrations (new):**
-   - `Rule`: name, scope, prompt, sql, explanation, settings JSON, required columns, datasets by name, severity, version, active, created_by, dates.
-   - `RuleVersion`.
-   - `DatasetKey`: dataset name → key columns.
-   - `Run`, `Exception`, `AuditEntry`.
-   - The 11b models are added in 11b.
-   - The README tells the host to run `migrate`, and that exceptions are data at rest.
-2. **`my_insights/sql_check.py` (new):**
-   - Uses DuckDB's own parser (`json_serialize_sql`) to make sure the SQL is one SELECT that reads only the loaded datasets.
-   - Swaps dataset names for `ds_{id}`, binds `$settings` as parameters, and adds a timeout (a watchdog calls `conn.interrupt()`).
-   - The same checker is reused in 11c.
-3. **`my_insights/rules.py` (new):** builds the AI prompt, reusing `ai_assist._call`, `AiSettings`, notes, the address check and `describe_datasets` (plus optional sample rows). It also parses the answer, checks the standard output columns (`row_id, group_value, amount, message, details`), and runs rules (run, insert, clear).
-4. **`my_insights/rule_views.py` + templates:**
-   - The exceptions tab: summary per rule with flagged, amount at risk and status.
-   - The rule editor, with htmx partials for ask, refine, settings and save.
-   - The waive form, the key picker, and the dataset **Flagged** tab built with django-datatable.
-   - A top-level tab bar in the base layout.
-5. **Hooks:** run rules after a dataset is loaded or refreshed, in `loading.py`, `db_views.dataset_refresh`, `api_views.dataset_refresh` and recipe apply. It runs only if `ALLOW_EXCEPTIONS` is on and rules exist for that name.
-6. **`conf.py`:** `ALLOW_EXCEPTIONS = True`, `RULE_RUN_SECONDS = 30`, `AI_SAMPLE_ROWS = 5`.
-7. **Docs:**
-   - `docs/project.md` item 8 (the requirements, with the decisions above).
-   - The current `docs/plan.md` moves to `docs/plan_phase10.md`, and this plan is written to `docs/plan.md`.
-
-## Tests (11a), with a fake AI and no real calls
-- The SQL check refuses INSERT, DROP, two statements, `read_csv('...')` or other file and table functions, unknown tables, and missing output columns.
-- A slow query is stopped by the timeout and shown as failed.
-- Both example rules (price vs 3-month average, negative cash balance) work with demo data: ask → preview counts → refine → change a setting → save.
-- Reloading runs the rules with no AI call. Fixed rows are marked cleared, and waived rows stay waived with their reason.
-- A missing column gives "needs attention". A version change is recorded on new exceptions.
-- Sample rows are sent only when ticked, and never the unticked columns. The key never appears in logs.
-- The Flagged tab shows rows by severity and filters.
-- A browser check in the demo with the fake AI on port 8099.
+## Tests (each phase)
+- For each check, a `build()` test on demo data checks the flagged rows (e.g. ₹19,800 cash is flagged,
+  ₹15,000 is not, and 3 × ₹15,000 to one party on one day is flagged as splitting).
+- Odd column names (spaces, quotes) are safe. A missing column gives "needs attention" on reload.
+- Saving, reopening the form, changing a number, and a new version.
+- Edit SQL turns it into an SQL rule.
+- It works with AI off.
+- Playbook tasks work from a form rule.
+- A browser check in the demo.
 
 ## End of each phase
 Update "Current phase" in `my-insights/CLAUDE.md`, run ruff and all tests, then run `/code-review`.
+
+## 12d: Full row in flagged tables (decided in chat 28-11-2026)
+Problem: flagged-row tables showed only Row id, Group, Amount, Reason, so users couldn't tell which row it was.
+| # | Decision |
+|---|---|
+| 1 | When a rule flags a single row (its SQL has `_row_key AS row_id`), save a copy of the whole row on the flag (`Flag.row_data`), as it was when flagged: taken when the flag is made or opens again, not refreshed each run. Group, gap and pair checks get no copy. Dates are kept as ISO so they sort as dates. |
+| 2 | Both tables (a rule's page and the dataset's Flagged tab) show every column, however many. The table scrolls sideways. No "View row" pop-up. |
+| 3 | Search and CSV cover the row's columns too. Flags made before this show blank cells until the rule runs again. |
+| 4 | If the copy can't be read, flags are still saved (logged, no copy). |
+Tests: row copy saved on run; both tables show the dataset's columns; old flags without a copy still render.
+- The "Check what it finds" preview also shows every column of the flagged row (row_id, message, the row's columns, then group, amount, details). A row column named like a rule column gets " (row)", e.g. "amount (row)". The rule's saved output columns stay as before. Group, gap and pair checks show only their own columns.

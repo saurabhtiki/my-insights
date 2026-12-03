@@ -12,11 +12,20 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from django_datatable import CHOICE, DATE, NUMBER, Column, RowsTable, table_response
 
-from . import conf, rules
+from . import checks, conf, rules
 from .ai_assist import MAX_NOTES, AiError
+from .checks import check_title
 from .models import SEVERITIES, AuditEntry, DatasetKey, Flag, Rule, Task
 from .rules import MAX_PROMPT, RuleDraft
-from .views import home_after_expiry, page_context, rows_table
+from .views import (
+    flagged_table,
+    home_after_expiry,
+    page_context,
+    row_data_cells,
+    row_data_columns,
+    row_data_table_columns,
+    rows_table,
+)
 from .workspace import current_workspace
 
 logger = logging.getLogger(__name__)
@@ -64,6 +73,7 @@ def _rules_table(request, workspace) -> RowsTable:
             "at_risk": rule.at_risk,
             "last_run": timezone.localdate(rule.last_run_at) if rule.last_run_at else None,
             "last_run_at": rule.last_run_at,
+            "check_title": check_title(rule.check_kind),
         }
         for rule in counted
     ]
@@ -104,6 +114,7 @@ def exceptions_page(request):
         section="exceptions",
         sub="rules",
         open_tasks=Task.objects.exclude(status=Task.CLOSED).count(),
+        open_flags=Flag.objects.filter(status=Flag.OPEN).count(),
         table=table,
         has_rules=Rule.objects.exists(),
         key_rows=[(d, keys.get(d.name.casefold(), [])) for d in datasets],
@@ -136,6 +147,8 @@ def _editor_context(request, workspace, draft: RuleDraft | None, **extra) -> dic
         extra["rule"] = (
             Rule.objects.filter(pk=draft.rule_id).first() if draft and draft.rule_id else None
         )
+    page = request.POST.get("page") or request.GET.get("page")
+    extra.setdefault("check_page", page == "check")
     return page_context(
         request,
         workspace,
@@ -165,10 +178,10 @@ def _preview_table(request, draft: RuleDraft, which: str) -> RowsTable:
     (the table's links are relative to the page), which answers them: see _preview_click."""
     preview = draft.preview
     if which == "flagged":
-        columns, records = preview.columns, preview.rows
+        columns, records, kinds = preview.shown_columns, preview.shown_rows, preview.shown_kinds
     else:
-        columns, records = preview.other_columns, preview.other_rows
-    profiles = [SimpleNamespace(name=name, kind="text") for name in columns]
+        columns, records, kinds = preview.other_columns, preview.other_rows, preview.other_kinds
+    profiles = [SimpleNamespace(name=name, kind=kind) for name, kind in zip(columns, kinds)]
     params = request.GET.copy()
     params["draft"], params["which"] = draft.key, which
     page = (
@@ -230,6 +243,10 @@ def rule_edit(request, rule_id: int):
     if clicked := _preview_click(request, workspace):
         return clicked
     rule = get_object_or_404(Rule, pk=rule_id)
+    if check_title(rule.check_kind):
+        from .check_views import rule_edit_check  # it imports this module
+
+        return rule_edit_check(request, workspace, rule)
     draft = rules.new_draft(list(rule.datasets), rule)
     draft.preview = rules.preview(workspace, draft)
     with workspace.lock:
@@ -283,11 +300,17 @@ def rule_ask(request):
     if problem:
         return _result(request, workspace, draft, problem, status=200)
     datasets = rules.find_datasets(workspace, draft.dataset_names)
+    # A check refined by the AI becomes an SQL rule, but only once the AI sends new SQL:
+    # a failure or a question back leaves it as its form.
+    kept_form = (draft.check_kind, draft.check_form)
+    rules.leave_form(draft)
     try:
         rules.ask(workspace, draft, text, datasets)  # no lock: the AI may take a while
     except AiError as error:
         logger.info("Rule not drafted: %s", error)
         problem = str(error)
+    if problem or draft.question:
+        draft.check_kind, draft.check_form = kept_form
     if not problem and not draft.question:
         draft.preview = rules.preview(workspace, draft)
     with workspace.lock:
@@ -343,6 +366,11 @@ def rule_save(request, key: str):
     if problem:
         return _result(request, workspace, draft, problem)
     by = rules.who(request)
+    # Wrong calculation: "Also save as a calculated field" adds the formula to the dataset once;
+    # the rule keeps its form unticked, so a later edit never clashes with or re-adds the field
+    field_note = checks.save_calc_field(workspace, draft.check_kind, draft.check_form or {})
+    if draft.check_kind == "calculation":
+        draft.check_form = {**draft.check_form, "save_field": False, "save_name": ""}
     try:
         rule = rules.save_rule(draft, name, scope, severity, request.POST.get("active") == "on", by)
     except rules.RuleGone as error:
@@ -350,7 +378,7 @@ def rule_save(request, key: str):
     run = rules.run_rule(workspace, rule, by) if rule.active else None
     with workspace.lock:
         workspace.rule_drafts.pop(key, None)
-    text = f"Saved “{rule.name}” (version {rule.version})."
+    text = f"Saved “{rule.name}” (version {rule.version}).{field_note}"
     if run is not None:
         text += (
             f" It ran: {run.rows_flagged:,} rows flagged."
@@ -362,10 +390,39 @@ def rule_save(request, key: str):
     return HttpResponse(status=204, headers={"HX-Redirect": url})
 
 
+@require_GET
+def flagged_page(request):
+    """The Flagged sub-tab: open and waived rows from every rule, most severe first."""
+    from .task_views import open_task_count  # it imports this module
+
+    _switched_on()
+    workspace, expired = current_workspace(request)
+    table = flagged_table(request)
+    context = page_context(
+        request,
+        workspace,
+        expired,
+        section="exceptions",
+        sub="flagged",
+        table=table,
+        open_tasks=open_task_count(),
+        open_flags=Flag.objects.filter(status=Flag.OPEN).count(),
+    )
+    return table_response(
+        request,
+        table,
+        "my_insights/flagged.html",
+        "my_insights/partials/all_flagged_table.html",
+        context,
+    )
+
+
 # ---------- one rule ----------
 
 
 def _flags_table(request, rule) -> RowsTable:
+    flags = list(rule.flags.all())
+    data_columns = row_data_columns(flags)
     rows = [
         {
             "id": flag.pk,
@@ -378,23 +435,25 @@ def _flags_table(request, rule) -> RowsTable:
             "open": flag.status == Flag.OPEN,
             "waive_note": f"{flag.waive_reason} ({flag.waived_by})" if flag.waive_reason else "",
             "version": flag.version,
+            **row_data_cells(flag, data_columns),
         }
-        for flag in rule.flags.all()
+        for flag in flags
     ]
     return RowsTable(
         request.GET,
         rows,
         [
             Column("row_id", "Row id"),
-            Column("group_value", "Group"),
-            Column("amount", "Amount", type=NUMBER),
             Column("message", "Reason", sortable=False),
             Column("status", "Status", type=CHOICE),
+            *row_data_table_columns(data_columns),
+            Column("group_value", "Group"),
+            Column("amount", "Amount", type=NUMBER),
             Column("version", "Version", type=NUMBER),
         ],
         table_id="rule-flags",
         base_url=request.path,
-        search_fields=("row_id", "group_value", "message"),
+        search_fields=("row_id", "group_value", "message", *(key for key, _, _ in data_columns)),
         search_placeholder="Find a row, group or reason",
         noun="flagged rows",
         default_per_page=25,

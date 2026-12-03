@@ -20,7 +20,7 @@ from django_datatable import RowsTable, table_response
 from . import dashboard as dash
 from . import querying
 from .query_views import _number, _take_notice, table_columns, table_rows
-from .views import home_after_expiry, page_context, panel_response
+from .views import DASHBOARD_NOTICE_KEY, home_after_expiry, page_context, removed_response
 from .workspace import FilterItem, NoteValue, current_workspace
 
 logger = logging.getLogger(__name__)
@@ -139,6 +139,7 @@ def _page(request, workspace, dashboard, edit: bool, **extra):
         request,
         workspace,
         False,
+        step="dashboards",
         **(
             _grid_context(workspace, dashboard, edit, choices)
             | _filter_context(workspace, dashboard)
@@ -187,8 +188,8 @@ def dashboard_create(request):
         problem = dash.name_error(workspace, name)
         if problem:
             logger.info("Dashboard not made: %s", problem)
-            workspace.notice = problem
-            return _go(request, reverse("my_insights:home"))
+            request.session[DASHBOARD_NOTICE_KEY] = problem
+            return _go(request, reverse("my_insights:dashboards"))
         made = dash.create(workspace, name)
     return _go(request, _dashboard_url(made, edit=True))
 
@@ -221,9 +222,7 @@ def dashboard_remove(request, dashboard_id: int):
         with workspace.lock:
             if workspace.dashboards.pop(dashboard_id, None) is not None:
                 logger.info("Dashboard %s removed", dashboard_id)
-    if _is_htmx(request) and request.POST.get("from") == "home":
-        return panel_response(request, workspace)
-    return _go(request, reverse("my_insights:home"))
+    return removed_response(request, workspace)
 
 
 # ---------- one tile ----------

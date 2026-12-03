@@ -1,0 +1,5 @@
+{% comment %}The ƒ Calculated fields button of a dataset (its card and its page), with how many it has.
+Opens the popup (fields_dialog.html) in #fields-modal.{% endcomment %}
+<button type="button" class="btn btn-sm {{ button_class }}" {% if hide_when_renaming %}x-show="!renaming"{% endif %}
+        hx-get="{% url 'my_insights:dataset_fields' dataset.dataset_id %}" hx-target="#fields-modal" hx-swap="innerHTML"
+        title="Make new columns from a formula, e.g. Gross = [Basic] + [DA] or Commission = IF([Product] = &quot;X&quot;, [Sales] * 5 / 100, [Sales] * 2 / 100). Every query and check on this dataset can use them.">ƒ Calculated fields{% include "my_insights/partials/fields_count.html" %}</button>
