@@ -22,6 +22,11 @@ from tests.test_querying import ITEMS, SALES
 TODAY = date(2026, 6, 15)
 
 
+@pytest.fixture(autouse=True)
+def _plain_dashboards(no_flags_tab):
+    """New dashboards here get no Exceptions & Flags tab: these tests are about tiles."""
+
+
 @pytest.fixture
 def board(workspace):
     """Sales + Items datasets, 3 saved queries, 1 chart, and a dashboard with every tile."""
@@ -77,11 +82,14 @@ def test_names_are_unique_and_default_names_count_up(board):
     assert dash.default_name(workspace) == "Dashboard 2"
 
 
-def test_tiles_keep_their_order_and_get_sizes_by_kind(board):
+def test_tiles_keep_their_order_and_get_rows_by_kind(board):
     _, board = board
     assert [tile.kind for tile in board.tiles] == ["chart", "table", "kpi", "table", "note"]
     assert [tile.tile_id for tile in board.tiles] == [1, 2, 3, 4, 5]
-    assert [tile.width for tile in board.tiles] == ["half", "full", "third", "full", "half"]
+    # each new block gets its own row in the first tab, its height by kind
+    rows = board.tabs[0].rows
+    assert [row.tile_ids for row in rows] == [[1], [2], [3], [4], [5]]
+    assert [row.height for row in rows] == ["M", "M", "S", "M", "S"]
 
 
 def test_every_tile_draws(board):

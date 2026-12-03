@@ -19,7 +19,6 @@ view) and the result on the right. On a small screen the panel slides in from th
   {% csrf_token %}
   <input type="hidden" name="draft" value="{{ draft_id }}">
   <input type="hidden" name="previous_dataset" value="{{ dataset.dataset_id }}">
-  <input type="hidden" name="drop_action" value="">
   <input type="hidden" name="dirty" value="{{ dirty|yesno:'1,0' }}">
   {% if query_id %}<input type="hidden" name="query_id" value="{{ query_id }}">{% endif %}
   <input type="hidden" name="tab" value="{{ tab }}">
@@ -64,7 +63,7 @@ view) and the result on the right. On a small screen the panel slides in from th
   <div class="space-y-3">
     {# ---------- field list ---------- #}
     <aside class="card card-border bg-base-100">
-      <div class="card-body gap-2 p-3" x-data="{ find: '' }">
+      <div class="card-body gap-2 p-3">
         <fieldset class="fieldset py-0">
           <legend class="fieldset-legend">Dataset</legend>
           <select name="dataset" class="select select-sm w-full" title="The data this query asks about. Changing it empties the boxes.">
@@ -73,33 +72,24 @@ view) and the result on the right. On a small screen the panel slides in from th
             {% endfor %}
           </select>
         </fieldset>
-        <label class="input input-sm w-full" data-hold>
-          <span class="text-base-content/50" aria-hidden="true">⌕</span>
-          <input type="search" x-model="find" placeholder="Find a field" aria-label="Find a field" @keydown.enter.prevent>
-        </label>
-        <p class="text-xs text-base-content/60">Drag a field into a box, or use + Add on a box.</p>
-        <ul data-field-list class="flex max-h-[30vh] min-h-24 flex-col gap-1 overflow-y-auto pr-1">
-          <li data-field="*" data-values-only="1" data-search="count of rows" x-show="$el.dataset.search.includes(find.toLowerCase())"
-              class="flex cursor-grab items-center gap-2 rounded-field border border-base-300 bg-base-100 px-2 py-1 text-sm hover:border-primary"
-              title="How many rows: drag into Values">
-            <span class="badge badge-ghost badge-sm w-8 shrink-0">∑</span><span class="truncate">Count of rows</span>
-          </li>
-          {% for f in fields %}
-          <li data-field="{{ f.info.name }}" {% if f.values_only %}data-values-only="1"{% endif %} data-search="{{ f.info.name|lower }}"
-              x-show="$el.dataset.search.includes(find.toLowerCase())"
-              class="group flex cursor-grab items-center gap-2 rounded-field border {% if f.info.error %}border-error{% else %}border-base-300{% endif %} bg-base-100 px-2 py-1 text-sm hover:border-primary"
-              title="{% if f.info.error %}{{ f.info.error }}{% elif f.info.calculated %}{{ f.info.name }} = {{ f.info.formula }}{% if f.values_only %} (per group: worked out after grouping, Values only){% else %} (per row: worked out on each row){% endif %}{% else %}{{ f.kind_label }}{% endif %}">
-            <span class="badge {% if f.info.calculated %}badge-primary badge-soft{% else %}badge-ghost{% endif %} badge-sm w-8 shrink-0" title="{{ f.kind_label }}">{{ f.icon }}</span>
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-xs font-semibold text-base-content/70" title="New fields made from a formula, e.g. Profit = [Sales] - [Cost]. Add them to a box with + Add, like any column.">ƒ Calculated fields</h3>
+        </div>
+        <ul class="flex max-h-[30vh] flex-col gap-1 overflow-y-auto pr-1" data-calc-list>
+          {% for f in calculated_fields %}
+          <li class="flex items-center gap-2 rounded-field border {% if f.info.error %}border-error{% else %}border-base-300{% endif %} bg-base-100 px-2 py-1 text-sm"
+              title="{% if f.info.error %}{{ f.info.error }}{% else %}{{ f.info.name }} = {{ f.info.formula }}{% if f.values_only %} (per group: worked out after grouping, Values only){% else %} (per row: worked out on each row){% endif %}{% endif %}">
+            <span class="badge badge-primary badge-soft badge-sm w-8 shrink-0" aria-hidden="true">ƒ</span>
             <span class="min-w-0 flex-1 truncate">{{ f.info.name }}</span>
-            {% if f.info.calculated %}
             <button type="button" class="btn btn-ghost btn-xs btn-square" title="Change this calculated field" aria-label="Change {{ f.info.name }}"
                     data-name="{{ f.info.name }}" data-formula="{{ f.info.formula }}" {% if f.values_only %}data-total="1"{% endif %}
                     @click="openFormula($el.dataset.name, $el.dataset.formula, $el.dataset.name, !!$el.dataset.total)">✎</button>
             <button type="submit" name="action" value="remove_formula:{{ f.info.name }}" class="btn btn-ghost btn-xs btn-square text-error"
                     title="Remove this calculated field" aria-label="Remove {{ f.info.name }}"
                     data-confirm="{{ f.remove_confirm }}" onclick="return confirm(this.dataset.confirm)">✕</button>
-            {% endif %}
           </li>
+          {% empty %}
+          <li class="text-xs text-base-content/50">None yet. Example: Profit = [Sales] - [Cost].</li>
           {% endfor %}
         </ul>
         <button type="button" class="btn btn-sm" @click="newFormula()"
@@ -116,12 +106,12 @@ view) and the result on the right. On a small screen the panel slides in from th
             <h2 class="card-title text-sm" title="One result row for each different value, e.g. Branch → one row per branch">Group by</h2>
             {% include "my_insights/partials/query_add_menu.html" with zone="group" title="Add a field to Group by" %}
           </div>
-          <ul data-zone="group" class="min-h-14 space-y-2 rounded-box border border-dashed border-base-300 p-2">
+          <ul class="min-h-14 space-y-2 rounded-box border border-dashed border-base-300 p-2">
             {% for g in groups %}
-            <li data-item class="flex items-center gap-2 rounded-field bg-base-200 px-2 py-1 text-sm">
+            <li class="flex items-center gap-2 rounded-field bg-base-200 px-2 py-1 text-sm">
               <input type="hidden" name="groups" value="{{ g.item.key }}">
               <input type="hidden" name="{{ g.item.key }}_column" value="{{ g.item.column }}">
-              <span data-handle class="cursor-grab select-none text-base-content/50" title="Drag to change the order">⠿</span>
+              {% include "my_insights/partials/query_move.html" with key=g.item.key first=forloop.first last=forloop.last %}
               <span class="min-w-0 flex-1 truncate font-medium {% if not g.info %}text-error{% endif %}" title="{{ g.item.column }}">{{ g.item.column }}</span>
               {% if g.parts %}
               <select name="{{ g.item.key }}_part" class="select select-xs w-36" title="How to group dates, e.g. Month → May 2026, Financial year → FY 2026-27 (April to March)">
@@ -131,16 +121,16 @@ view) and the result on the right. On a small screen the panel slides in from th
               <button type="submit" name="action" value="remove:{{ g.item.key }}" class="btn btn-ghost btn-xs btn-square" title="Take out of Group by" aria-label="Remove">✕</button>
             </li>
             {% empty %}
-            <li class="p-2 text-xs text-base-content/50">Drag a field here. Example: Branch → one row per branch.</li>
+            <li class="p-2 text-xs text-base-content/50">Use + Add. Example: Branch → one row per branch.</li>
             {% endfor %}
           </ul>
           <div class="flex items-center justify-between gap-2">
             <h3 class="text-xs font-semibold text-base-content/70" title="Spread one field's values into columns, e.g. Month → Apr 2026 | May 2026 | … with a Total column at the end">Across (columns)</h3>
             {% include "my_insights/partials/query_add_menu.html" with zone="across" title="Pick the field to spread into columns (one only)" %}
           </div>
-          <ul data-zone="across" class="min-h-10 space-y-2 rounded-box border border-dashed border-base-300 p-2">
+          <ul class="min-h-10 space-y-2 rounded-box border border-dashed border-base-300 p-2">
             {% if across %}
-            <li data-item class="flex items-center gap-2 rounded-field bg-base-200 px-2 py-1 text-sm">
+            <li class="flex items-center gap-2 rounded-field bg-base-200 px-2 py-1 text-sm">
               <input type="hidden" name="across" value="{{ across.item.key }}">
               <input type="hidden" name="{{ across.item.key }}_column" value="{{ across.item.column }}">
               <span class="badge badge-ghost badge-sm" title="Its values become columns" aria-hidden="true">⇥</span>
@@ -153,7 +143,7 @@ view) and the result on the right. On a small screen the panel slides in from th
               <button type="submit" name="action" value="remove:{{ across.item.key }}" class="btn btn-ghost btn-xs btn-square" title="Stop spreading into columns" aria-label="Remove">✕</button>
             </li>
             {% else %}
-            <li class="p-2 text-xs text-base-content/50">Optional. Drag a field here to turn its values into columns, e.g. Month → Apr | May | Jun.</li>
+            <li class="p-2 text-xs text-base-content/50">Optional. Use + Add to turn a field's values into columns, e.g. Month → Apr | May | Jun.</li>
             {% endif %}
           </ul>
         </div>
@@ -166,12 +156,12 @@ view) and the result on the right. On a small screen the panel slides in from th
             <h2 class="card-title text-sm" title="Numbers worked out for each group, e.g. Sum of Amount">Values</h2>
             {% include "my_insights/partials/query_add_menu.html" with zone="value" title="Add a value, e.g. Sum of Amount" %}
           </div>
-          <ul data-zone="value" class="min-h-14 space-y-2 rounded-box border border-dashed border-base-300 p-2">
+          <ul class="min-h-14 space-y-2 rounded-box border border-dashed border-base-300 p-2">
             {% for v in values %}
-            <li data-item class="flex flex-wrap items-center gap-2 rounded-field bg-base-200 px-2 py-1 text-sm">
+            <li class="flex flex-wrap items-center gap-2 rounded-field bg-base-200 px-2 py-1 text-sm">
               <input type="hidden" name="values" value="{{ v.item.key }}">
               <input type="hidden" name="{{ v.item.key }}_column" value="{{ v.item.column }}">
-              <span data-handle class="cursor-grab select-none text-base-content/50" title="Drag to change the order">⠿</span>
+              {% include "my_insights/partials/query_move.html" with key=v.item.key first=forloop.first last=forloop.last %}
               {% if v.aggregations %}
               <select name="{{ v.item.key }}_agg" class="select select-xs w-32" title="How to add up {{ v.item.column }}">
                 {% for key, label, help in v.aggregations %}<option value="{{ key }}" title="{{ help }}" {% if key == v.item.agg %}selected{% endif %}>{{ label }}</option>{% endfor %}
@@ -195,7 +185,7 @@ view) and the result on the right. On a small screen the panel slides in from th
               <button type="submit" name="action" value="remove:{{ v.item.key }}" class="btn btn-ghost btn-xs btn-square" title="Take out of Values" aria-label="Remove">✕</button>
             </li>
             {% empty %}
-            <li class="p-2 text-xs text-base-content/50">Drag a field here. Numbers are added up (Sum); text is counted.</li>
+            <li class="p-2 text-xs text-base-content/50">Use + Add. Numbers are added up (Sum); text is counted.</li>
             {% endfor %}
           </ul>
         </div>
@@ -209,22 +199,22 @@ view) and the result on the right. On a small screen the panel slides in from th
             <h3 class="text-xs font-semibold text-base-content/70" title="Every filter here must be true (AND)">All of these must match</h3>
             {% include "my_insights/partials/query_add_menu.html" with zone="filter" title="Add a filter that must always be true" %}
           </div>
-          <ul data-zone="filter" class="min-h-14 space-y-2 rounded-box border border-dashed border-base-300 p-2">
+          <ul class="min-h-14 space-y-2 rounded-box border border-dashed border-base-300 p-2">
             {% for f in filters %}
             {% include "my_insights/partials/query_filter_row.html" %}
             {% empty %}
-            <li class="p-2 text-xs text-base-content/50">Drag a field here. Example: Date → this financial year.</li>
+            <li class="p-2 text-xs text-base-content/50">Use + Add. Example: Date → this financial year.</li>
             {% endfor %}
           </ul>
           <div class="flex items-center justify-between gap-2">
             <h3 class="text-xs font-semibold text-base-content/70" title="At least one filter here must be true (OR). Example: Branch is Delhi OR Amount over 1,00,000 keeps the rows that pass either test.">Any one of these</h3>
             {% include "my_insights/partials/query_add_menu.html" with zone="any_filter" title="Add a filter where passing any one is enough (OR)" %}
           </div>
-          <ul data-zone="any_filter" class="min-h-14 space-y-2 rounded-box border border-dashed border-secondary/40 p-2">
+          <ul class="min-h-14 space-y-2 rounded-box border border-dashed border-secondary/40 p-2">
             {% for f in any_filters %}
             {% include "my_insights/partials/query_filter_row.html" %}
             {% empty %}
-            <li class="p-2 text-xs text-base-content/50">Optional. Drag fields here when passing any one test is enough, e.g. Branch is Delhi OR Amount &gt; 1,00,000.</li>
+            <li class="p-2 text-xs text-base-content/50">Optional. Use + Add when passing any one test is enough, e.g. Branch is Delhi OR Amount &gt; 1,00,000.</li>
             {% endfor %}
           </ul>
         </div>
@@ -244,12 +234,12 @@ view) and the result on the right. On a small screen the panel slides in from th
             </div>
             {% endif %}
           </div>
-          <ul data-zone="sort" class="min-h-14 space-y-2 rounded-box border border-dashed border-base-300 p-2">
+          <ul class="min-h-14 space-y-2 rounded-box border border-dashed border-base-300 p-2">
             {% for s in sorts %}
-            <li data-item class="flex items-center gap-2 rounded-field bg-base-200 px-2 py-1 text-sm">
+            <li class="flex items-center gap-2 rounded-field bg-base-200 px-2 py-1 text-sm">
               <input type="hidden" name="sorts" value="{{ s.item.key }}">
               <input type="hidden" name="{{ s.item.key }}_target" value="{{ s.item.target }}">
-              <span data-handle class="cursor-grab select-none text-base-content/50" title="Drag: the first sort wins, the next breaks ties">⠿</span>
+              {% include "my_insights/partials/query_move.html" with key=s.item.key first=forloop.first last=forloop.last %}
               <span class="min-w-0 flex-1 truncate font-medium">{{ s.label }}</span>
               <select name="{{ s.item.key }}_desc" class="select select-xs w-36" title="Which way to sort">
                 <option value="0" {% if not s.item.descending %}selected{% endif %}>{% if s.is_value %}Smallest first{% else %}A → Z, oldest first{% endif %}</option>
@@ -272,7 +262,7 @@ view) and the result on the right. On a small screen the panel slides in from th
   </div>
 </form>
 
-{# drag handle between the builder and the result (big screens only) #}
+{# width handle between the builder and the result (big screens only) #}
 <div role="separator" aria-orientation="vertical" aria-label="Builder width" tabindex="0"
      class="group sticky top-4 hidden h-[calc(100dvh-2rem)] w-3 cursor-col-resize touch-none justify-center lg:flex"
      title="Drag to make the builder wider or narrower. Double-click to go back to the normal width. (Arrow keys work too.)"

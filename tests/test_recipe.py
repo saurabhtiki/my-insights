@@ -44,6 +44,11 @@ SALES_DEC = csv_bytes(
 NO_COST = csv_bytes("Date,Branch,Item,Amount,Qty", "05-12-2026,MUM,A1,400,3")
 
 
+@pytest.fixture(autouse=True)
+def _plain_dashboards(no_flags_tab):
+    """New dashboards here get no Exceptions & Flags tab: these tests are about tiles."""
+
+
 def build_setup(workspace, sales, items):
     """A bit of everything: formula, link, queries, a query-dataset, charts, a dashboard."""
     sales.calculated = [CalculatedField("Profit", "[Amount] - [Cost]")]

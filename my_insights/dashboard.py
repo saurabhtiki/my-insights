@@ -1,9 +1,12 @@
-"""Dashboards: tiles drawn from saved charts and queries, with filters for every tile.
+"""Dashboards: tabs of rows of blocks (tiles), drawn from saved charts, queries and datasets.
 
-    Global filter  Branch is one of Delhi  → added to each tile whose dataset has "Branch".
+    Layout         tabs → rows → 1 to 5 blocks of equal width; a row has one height (S, M, L).
+    Common filter  Branch is one of Delhi  → added to each tile (every tab) with "Branch".
+    Tab filter     a Filter block → added to each tile in its own tab only.
+
     Click filter   the "Apr 2026" bar of a Month chart → Date between 01-04-2026 and
-                   30-04-2026 on the other tiles. Sent by the page with each tile request,
-                   never stored.
+                   30-04-2026 on the other tiles of the same tab. Sent by the page with
+                   each tile request, never stored.
 
 Each tile asks its own query again with those filters added as "All of these" rules, so the
 query builder's SQL, totals and number formats are used unchanged.
@@ -19,10 +22,12 @@ from datetime import date, datetime, timedelta
 from django.utils.html import escape, urlize
 from django.utils.safestring import SafeString, mark_safe
 
-from . import charting, querying, sql_query
+from . import charting, conf, measures, querying, sql_query
 from .querying import DATE_PARTS, QueryFailed
 from .workspace import (
     Dashboard,
+    DashboardRow,
+    DashboardTab,
     DashboardTile,
     FilterItem,
     NoteValue,
@@ -35,14 +40,39 @@ logger = logging.getLogger(__name__)
 
 TILE_KINDS = {
     "chart": ("📊", "Chart", "A saved chart. Editing the chart changes the tile too."),
-    "table": ("▤", "Table", "A saved query's answer as a table you can sort and page."),
+    "table": (
+        "▤",
+        "Table",
+        "A table you can search, sort and page: a dataset's raw rows or a saved query's results.",
+    ),
     "kpi": ("#", "KPI", "One big number: a value's grand total, e.g. ₹ 1.2 Cr Total sales."),
     "note": (
         "📝",
         "Note",
         "Text with simple formatting and live values, e.g. Avg price is [[Avg of Price]].",
     ),
+    "filter": (
+        "⏷",
+        "Filter",
+        "One filter for the blocks in this tab only, e.g. Branch is one of Delhi, Pune.",
+    ),
+    "flag_counts": ("⚑", "Flag counts", "Open flags by severity, e.g. High 4 · Medium 12 · Low 3."),
+    "flag_rows": ("⚑", "Flagged rows", "A table of open flags: rule, reason, row, group, amount."),
 }
+QUERY_KINDS = {"chart", "table", "kpi"}  # ask a saved chart / query / dataset
+FLAG_KINDS = {"flag_counts", "flag_rows"}
+# Row heights: key → (label, tooltip)
+ROW_HEIGHTS = {
+    "S": ("S", "Small: about one number, e.g. a KPI or a filter"),
+    "M": ("M", "Medium: a normal chart, or a table of 10 rows a page"),
+    "L": ("L", "Large: a tall chart, or a table of 25 rows a page"),
+}
+MAX_BLOCKS = 5  # in one row
+MAX_TABS = 10
+TAB_NAME_LENGTH = 40
+FLAGS_TAB = "Exceptions & Flags"
+FULL_ROW = f"This row is full ({MAX_BLOCKS} blocks). Drop it in another row."
+# Before rows: each tile's own size (kept to read old dashboards and recipes)
 WIDTHS = {"third": "⅓ width", "half": "½ width", "two_thirds": "⅔ width", "full": "Full width"}
 HEIGHTS = {"short": "Short", "tall": "Tall"}
 MAX_TILES = 40
@@ -110,8 +140,13 @@ def default_name(workspace) -> str:
     return f"Dashboard {number}"
 
 
-def create(workspace, name: str) -> Dashboard:
+def create(workspace, name: str, flags: bool | None = None) -> Dashboard:
+    """A new dashboard: an empty "Overview" tab, plus the "Exceptions & Flags" tab when
+    Exceptions is switched on (`flags`: None = follow the setting)."""
     dashboard = Dashboard(workspace.new_dashboard_id(), name)
+    fix_layout(dashboard)
+    if conf.get("ALLOW_EXCEPTIONS") if flags is None else flags:
+        add_flags_tab(dashboard)
     workspace.dashboards[dashboard.dashboard_id] = dashboard
     logger.info("Dashboard %s created", dashboard.dashboard_id)
     return dashboard
@@ -132,11 +167,254 @@ def is_strong(tile: DashboardTile) -> bool:
     return tile.kind in COLORED_KINDS and tile.color in TILE_COLORS and tile.tone == "strong"
 
 
-def add_tile(dashboard: Dashboard, kind: str, **settings) -> DashboardTile:
-    width = "full" if kind == "table" else "third" if kind == "kpi" else "half"
-    tile = DashboardTile(dashboard.new_tile_id(), kind, width=width, **settings)
+def add_tile(
+    dashboard: Dashboard,
+    kind: str,
+    row_id: int | None = None,
+    tab_id: int | None = None,
+    height: str = "",
+    **settings,
+) -> DashboardTile:
+    """A new block: at the end of row `row_id` when it has room, else in a new row at the
+    bottom of tab `tab_id` (default: the first tab). The caller checks MAX_TILES."""
+    fix_layout(dashboard)
+    tile = DashboardTile(dashboard.new_tile_id(), kind, **settings)
     dashboard.tiles.append(tile)
+    _, row = find_row(dashboard, row_id)
+    if row is not None and len(row.tile_ids) < MAX_BLOCKS:
+        row.tile_ids.append(tile.tile_id)
+    else:
+        tab = find_tab(dashboard, tab_id) or dashboard.tabs[0]
+        height = height if height in ROW_HEIGHTS else start_height(tile)
+        tab.rows.append(DashboardRow(dashboard.new_part_id(), height, [tile.tile_id]))
     return tile
+
+
+# ---------- tabs and rows ----------
+
+
+def start_height(tile: DashboardTile) -> str:
+    """A new row's height for a block, e.g. a KPI → S; an old tall tile → L."""
+    if tile.kind in ("kpi", "note", "filter", "flag_counts"):
+        return "S"
+    return "L" if tile.height == "tall" else "M"
+
+
+def fix_layout(dashboard: Dashboard) -> None:
+    """Make the tabs and rows match the tiles, whatever happened before:
+    - an old dashboard (no tabs) gets one tab "Overview" with each tile in its own row, in
+      order; the row's height comes from the tile's old size (KPI / note → S, tall → L);
+    - a tile in no row gets a new row at the bottom of the first tab;
+    - removed or repeated tile ids are dropped; a row of more than 5 is split.
+    Safe to call any time: a dashboard that is fine stays as it is."""
+    taken = [tab.tab_id for tab in dashboard.tabs]
+    taken += [row.row_id for tab in dashboard.tabs for row in tab.rows]
+    dashboard.next_part_id = max([dashboard.next_part_id, *(i + 1 for i in taken)])
+    if not dashboard.tabs:
+        dashboard.tabs.append(DashboardTab(dashboard.new_part_id(), "Overview"))
+    known = {tile.tile_id for tile in dashboard.tiles}
+    placed: set[int] = set()
+    for tab in dashboard.tabs:
+        rows = []
+        for row in tab.rows:
+            row.height = row.height if row.height in ROW_HEIGHTS else "M"
+            ids = []
+            for tile_id in row.tile_ids:
+                if tile_id in known and tile_id not in placed:
+                    placed.add(tile_id)
+                    ids.append(tile_id)
+            row.tile_ids = ids[:MAX_BLOCKS]
+            rows.append(row)
+            for start in range(MAX_BLOCKS, len(ids), MAX_BLOCKS):
+                part = ids[start : start + MAX_BLOCKS]
+                rows.append(DashboardRow(dashboard.new_part_id(), row.height, part))
+        tab.rows = rows
+    for tile in dashboard.tiles:
+        if tile.tile_id not in placed:
+            row = DashboardRow(dashboard.new_part_id(), start_height(tile), [tile.tile_id])
+            dashboard.tabs[0].rows.append(row)
+
+
+def find_tab(dashboard: Dashboard, tab_id) -> DashboardTab | None:
+    return next((tab for tab in dashboard.tabs if tab.tab_id == tab_id), None)
+
+
+def find_row(dashboard: Dashboard, row_id) -> tuple[DashboardTab | None, DashboardRow | None]:
+    for tab in dashboard.tabs:
+        for row in tab.rows:
+            if row.row_id == row_id:
+                return tab, row
+    return None, None
+
+
+def tab_of(dashboard: Dashboard, tile_id: int) -> DashboardTab | None:
+    return next(
+        (tab for tab in dashboard.tabs for row in tab.rows if tile_id in row.tile_ids), None
+    )
+
+
+def row_of(dashboard: Dashboard, tile_id: int) -> DashboardRow | None:
+    return next(
+        (row for tab in dashboard.tabs for row in tab.rows if tile_id in row.tile_ids), None
+    )
+
+
+def tab_tile_ids(tab: DashboardTab | None) -> list[int]:
+    return [] if tab is None else [tile_id for row in tab.rows for tile_id in row.tile_ids]
+
+
+def tab_filter_blocks(dashboard: Dashboard, tab: DashboardTab | None) -> list[DashboardTile]:
+    """The Filter blocks of a tab: their tests apply to that tab's blocks only."""
+    ids = set(tab_tile_ids(tab))
+    return [
+        tile
+        for tile in dashboard.tiles
+        if tile.tile_id in ids and tile.kind == "filter" and tile.filter is not None
+    ]
+
+
+def has_flags(dashboard: Dashboard, tab: DashboardTab) -> bool:
+    """Does the tab show flags (it gets a count badge)?"""
+    ids = set(tab_tile_ids(tab))
+    return any(tile.kind in FLAG_KINDS for tile in dashboard.tiles if tile.tile_id in ids)
+
+
+def set_places(dashboard: Dashboard, tab: DashboardTab, places: list[tuple[int, int]]) -> str:
+    """Drag and drop: [(row id, tile id)] in the page's order, for the rows of `tab`. A tile
+    keeps no size of its own, so a moved block simply takes its new row's width and height.
+    Returns a problem ("" when done): a row may hold at most MAX_BLOCKS."""
+    rows = {row.row_id: row for row in tab.rows}
+    known = {tile.tile_id for tile in dashboard.tiles}
+    wanted: dict[int, list[int]] = {row_id: [] for row_id in rows}
+    moved: set[int] = set()
+    for row_id, tile_id in places:
+        if row_id in rows and tile_id in known and tile_id not in moved:
+            wanted[row_id].append(tile_id)
+            moved.add(tile_id)
+    new = {
+        row_id: wanted[row_id] + [i for i in row.tile_ids if i not in moved]
+        for row_id, row in rows.items()
+    }
+    if any(len(ids) > MAX_BLOCKS for ids in new.values()):
+        return FULL_ROW
+    for other in dashboard.tabs:  # a block is in one place only
+        if other is not tab:
+            for row in other.rows:
+                row.tile_ids = [i for i in row.tile_ids if i not in moved]
+    for row_id, row in rows.items():
+        row.tile_ids = new[row_id]
+    return ""
+
+
+def add_row(dashboard: Dashboard, tab: DashboardTab) -> DashboardRow:
+    row = DashboardRow(dashboard.new_part_id(), "M")
+    tab.rows.append(row)
+    return row
+
+
+def move_row(tab: DashboardTab, row_id: int, step: int) -> None:
+    """step -1 = up, +1 = down. The first row can't go up, the last can't go down."""
+    index = next((i for i, row in enumerate(tab.rows) if row.row_id == row_id), None)
+    if index is None or not 0 <= index + step < len(tab.rows):
+        return
+    rows = tab.rows
+    rows[index], rows[index + step] = rows[index + step], rows[index]
+
+
+def remove_tiles(dashboard: Dashboard, tile_ids) -> None:
+    gone = set(tile_ids)
+    dashboard.tiles = [tile for tile in dashboard.tiles if tile.tile_id not in gone]
+    for tab in dashboard.tabs:
+        for row in tab.rows:
+            row.tile_ids = [i for i in row.tile_ids if i not in gone]
+
+
+def remove_row(dashboard: Dashboard, tab: DashboardTab, row_id: int) -> None:
+    """The row and its blocks (the saved charts and queries are kept)."""
+    row = next((row for row in tab.rows if row.row_id == row_id), None)
+    if row is not None:
+        remove_tiles(dashboard, row.tile_ids)
+        tab.rows.remove(row)
+
+
+def move_to_tab(dashboard: Dashboard, tile_id: int, tab_id: int) -> str:
+    """Move a block to the bottom of another tab, in a new row of its row's height."""
+    target, here = find_tab(dashboard, tab_id), tab_of(dashboard, tile_id)
+    row = row_of(dashboard, tile_id)
+    if target is None or here is None or row is None:
+        return "That tab or block was removed. Reload the page."
+    if target is here:
+        return "The block is in that tab already."
+    row.tile_ids.remove(tile_id)
+    target.rows.append(DashboardRow(dashboard.new_part_id(), row.height, [tile_id]))
+    return ""
+
+
+def clean_tab_name(name: str) -> str:
+    return " ".join((name or "").split())[:TAB_NAME_LENGTH]
+
+
+def tab_name_error(dashboard: Dashboard, name: str, ignore_id: int | None = None) -> str:
+    if not name:
+        return "Type a name for the tab."
+    for tab in dashboard.tabs:
+        if tab.tab_id != ignore_id and tab.name.casefold() == name.casefold():
+            return f"Another tab is already called “{name}”."
+    return ""
+
+
+def add_tab(dashboard: Dashboard, name: str = "") -> tuple[DashboardTab | None, str]:
+    """(the new tab, "") or (None, why not)."""
+    fix_layout(dashboard)
+    if len(dashboard.tabs) >= MAX_TABS:
+        return None, f"A dashboard can have {MAX_TABS} tabs. Delete one first."
+    if not name:
+        number = len(dashboard.tabs) + 1
+        while tab_name_error(dashboard, f"Tab {number}"):
+            number += 1
+        name = f"Tab {number}"
+    problem = tab_name_error(dashboard, name)
+    if problem:
+        return None, problem
+    tab = DashboardTab(dashboard.new_part_id(), name)
+    dashboard.tabs.append(tab)
+    return tab, ""
+
+
+def add_flags_tab(dashboard: Dashboard) -> tuple[DashboardTab | None, str]:
+    """The "Exceptions & Flags" tab: Flag counts on top, Flagged rows under it. A normal tab:
+    it can be changed or deleted, and added again."""
+    if len(dashboard.tiles) + 2 > MAX_TILES:
+        return None, f"A dashboard can hold {MAX_TILES} blocks. Remove two first."
+    name, number = FLAGS_TAB, 2
+    while tab_name_error(dashboard, name):
+        name, number = f"{FLAGS_TAB} {number}", number + 1
+    tab, problem = add_tab(dashboard, name)
+    if tab is None:
+        return None, problem
+    add_tile(dashboard, "flag_counts", tab_id=tab.tab_id)
+    add_tile(dashboard, "flag_rows", tab_id=tab.tab_id, height="L")
+    return tab, ""
+
+
+def move_tab(dashboard: Dashboard, tab_id: int, step: int) -> None:
+    index = next((i for i, tab in enumerate(dashboard.tabs) if tab.tab_id == tab_id), None)
+    if index is None or not 0 <= index + step < len(dashboard.tabs):
+        return
+    tabs = dashboard.tabs
+    tabs[index], tabs[index + step] = tabs[index + step], tabs[index]
+
+
+def remove_tab(dashboard: Dashboard, tab_id: int) -> str:
+    """The tab and its blocks. The last tab stays."""
+    tab = find_tab(dashboard, tab_id)
+    if tab is None:
+        return "That tab was removed already."
+    if len(dashboard.tabs) == 1:
+        return "A dashboard keeps at least one tab."
+    remove_tiles(dashboard, tab_tile_ids(tab))
+    dashboard.tabs.remove(tab)
+    return ""
 
 
 # ---------- what a tile shows ----------
@@ -151,9 +429,16 @@ class TileSource:
 
 
 def tile_source(workspace, tile: DashboardTile) -> TileSource:
-    """The question a tile asks, or why it can't (its chart / query / dataset was removed)."""
-    if tile.kind == "note":
+    """The question a tile asks, or why it can't (its chart / query / dataset was removed).
+    A dataset table asks for the dataset's rows themselves (a query with no Group by and no
+    Values), so filters, clicks and export work as for a query table."""
+    if tile.kind not in QUERY_KINDS:
         return TileSource()
+    if tile.kind == "table" and tile.source == "dataset":
+        dataset = workspace.datasets.get(tile.dataset_id)
+        if dataset is None:
+            return TileSource(problem="This dataset was removed. Remove the block, or add another.")
+        return TileSource(QuerySpec(dataset_id=dataset.dataset_id), dataset, dataset.name)
     if tile.kind == "chart":
         chart = workspace.charts.get(tile.chart_id)
         if chart is None:
@@ -190,7 +475,11 @@ def value_choices(workspace, query) -> list[tuple[str, str]]:
     if dataset is None:
         return []
     catalog = querying.field_catalog(dataset)
-    return [(item.key, querying.value_label(item, catalog)) for item in query.spec.values]
+    return [
+        (item.key, querying.value_label(item, catalog))
+        for item in query.spec.values
+        if not measures.is_window(item.agg)  # % of Total of one grand total is always 100%
+    ]
 
 
 def has_value(workspace, query, value_key: str, memo: dict | None = None) -> bool:
@@ -208,10 +497,11 @@ def value_tile(tile: DashboardTile, value: NoteValue) -> DashboardTile:
 
 
 def query_tiles(tile: DashboardTile) -> list[DashboardTile]:
-    """The tiles whose questions this tile shows: itself, or a note's live values."""
+    """The tiles whose questions this tile shows: itself, or a note's live values (none for a
+    filter or flag block)."""
     if tile.kind == "note":
         return [value_tile(tile, value) for value in tile.values]
-    return [tile]
+    return [tile] if tile.kind in QUERY_KINDS else []
 
 
 @dataclass
@@ -229,6 +519,16 @@ def usable_fields(dataset) -> list:
         for info in querying.field_catalog(dataset).values()
         if not info.error and not info.is_total
     ]
+
+
+def dataset_names(workspace, dashboard: Dashboard) -> set[str]:
+    """The (casefolded) names of the datasets the dashboard's blocks read: flag blocks show
+    the flags of these datasets."""
+    names = set()
+    for asked in [part for tile in dashboard.tiles for part in query_tiles(tile)]:
+        for dataset in source_datasets(workspace, tile_source(workspace, asked)):
+            names.add(dataset.name.casefold())
+    return names
 
 
 def dashboard_fields(workspace, dashboard: Dashboard) -> dict[str, FieldChoice]:
@@ -441,9 +741,10 @@ def _add_filters(spec, catalog, wanted, view: TileView) -> None:
 
 
 def tile_query(workspace, dashboard, tile, fields, clicks, view: TileView):
-    """(query with the dashboard's filters and the page's clicks added, dataset, catalog), or
-    None when the tile has no query or its source is gone (view.problem says why)."""
-    if tile.kind == "note":
+    """(query with the common filters, its tab's Filter blocks and the clicks made in its tab
+    added, dataset, catalog), or None when the tile has no query or its source is gone
+    (view.problem says why)."""
+    if tile.kind not in QUERY_KINDS:
         return None
     source = tile_source(workspace, tile)
     view.name, view.problem = source.name, source.problem
@@ -455,13 +756,19 @@ def tile_query(workspace, dashboard, tile, fields, clicks, view: TileView):
         catalog = sql_query.catalog(workspace, spec)
     else:
         catalog = querying.field_catalog(dataset)
+    tab = tab_of(dashboard, tile.tile_id)
+    tab_filters = [block.filter for block in tab_filter_blocks(dashboard, tab)]
     wanted = [
         (item, fields[item.column].kind_class)
-        for item in dashboard.filters
+        for item in [*dashboard.filters, *tab_filters]
         if item.column in fields and filter_ready(item)
     ]
+    # a click made in another tab is not used here (the page sends only its tab's clicks)
+    elsewhere = {
+        tile_id for other in dashboard.tabs if other is not tab for tile_id in tab_tile_ids(other)
+    }
     for click in clicks:
-        if click.tile != tile.tile_id:
+        if click.tile != tile.tile_id and click.tile not in elsewhere:
             made = click_filter(click)
             if made is not None:
                 wanted.append((made, click.kind))
@@ -472,6 +779,8 @@ def tile_query(workspace, dashboard, tile, fields, clicks, view: TileView):
 def build_tile(workspace, dashboard, tile, fields, clicks, today=None) -> TileView:
     """Everything one tile shows, with the dashboard's filters and the page's clicks."""
     view = TileView(tile)
+    if tile.kind not in QUERY_KINDS and tile.kind != "note":
+        return view  # a filter or flag block: drawn by the page (dashboard_views)
     if tile.kind == "note":
         shown = _note_values(workspace, dashboard, tile, fields, clicks, view, today)
         view.note_html = render_note(tile.text, shown)
@@ -493,7 +802,7 @@ def build_tile(workspace, dashboard, tile, fields, clicks, today=None) -> TileVi
     except QueryFailed as error:
         view.problem = str(error)
         return view
-    view.notes = plan.notes + result.notes
+    view.notes = [note for note in plan.notes + result.notes if note != querying.RECORDS_NOTE]
     if tile.kind == "table":
         view.result = result
         return view

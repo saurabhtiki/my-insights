@@ -39,6 +39,11 @@ TARGETS = ("Branch,Target", "Pune,250", "Delhi,100")
 BY_BRANCH = "SELECT Branch, SUM(Amount) AS Sales FROM Sales GROUP BY Branch ORDER BY Branch"
 
 
+@pytest.fixture(autouse=True)
+def _plain_dashboards(no_flags_tab):
+    """New dashboards here get no Exceptions & Flags tab: these tests are about tiles."""
+
+
 def upload(client, name, lines):
     file = SimpleUploadedFile(name, csv_bytes(*lines), "text/csv")
     return client.post(UPLOAD, {"files": [file]}, headers=HTMX)

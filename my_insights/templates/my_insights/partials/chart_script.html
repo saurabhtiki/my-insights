@@ -24,11 +24,12 @@ file): the labels of this chart's own click, shown bright with the rest faded.
     }
     return indianNumber(value, Number.isInteger(value) ? 0 : 1);
   }
-  // hint: "0" / "2" decimals, "r0" / "r2" with ₹, "pct", "short", "rshort"
+  // hint: "0" / "2" decimals, "r0" / "r2" with ₹, "p0" / "p2" a % with decimals (% of Total, % Yes), "pct", "short", "rshort"
   function chartNumber(value, hint) {
     if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return "";
     const number = Number(value);
     if (hint === "pct") return indianNumber(number, 1) + "%";
+    if (/^p\d$/.test(hint || "")) return indianNumber(number, Number(hint.slice(-1))) + "%";
     if (hint === "short") return shortNumber(number);
     if (hint === "rshort") return "₹ " + shortNumber(number);
     const rupee = !!hint && hint[0] === "r";

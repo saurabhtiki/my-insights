@@ -44,3 +44,11 @@ def excel_bytes(sheets: dict[str, list[list]]) -> bytes:
 def insights_settings(**changes):
     """override_settings for a few MY_INSIGHTS values, keeping the demo's other values."""
     return override_settings(MY_INSIGHTS={**settings.MY_INSIGHTS, **changes})
+
+
+@pytest.fixture
+def no_flags_tab():
+    """Exceptions switched off, so a new dashboard gets no "Exceptions & Flags" tab: for
+    tests about tiles, filters and layout (the flags tab is tested in test_phase_b1)."""
+    with insights_settings(ALLOW_EXCEPTIONS=False):
+        yield

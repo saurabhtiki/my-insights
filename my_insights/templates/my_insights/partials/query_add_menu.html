@@ -1,18 +1,27 @@
-{% comment %}The "+ Add" menu of a box: every field that can go there. Needs zone (group | across | value | filter | any_filter).{% endcomment %}
-<div class="dropdown dropdown-end">
+{% comment %}The "+ Add" menu of a box: every field that can go there, with a search box on top
+(typing "amo" leaves Amount). Needs zone (group | across | value | filter | any_filter).
+The search box is data-hold, so typing in it does not post the form.{% endcomment %}
+<div class="dropdown dropdown-end" x-data="{ find: '' }">
   <div tabindex="0" role="button" class="btn btn-ghost btn-xs" title="{{ title }}">+ Add</div>
   <ul tabindex="0" class="menu dropdown-content menu-sm z-30 mt-1 max-h-72 w-64 flex-nowrap overflow-y-auto rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
+    <li class="mb-1" data-hold>
+      <label class="input input-xs w-full" title="Type part of a field name, e.g. amo → Amount">
+        <span class="text-base-content/50" aria-hidden="true">⌕</span>
+        <input type="search" x-model="find" placeholder="Search fields" aria-label="Search fields" @keydown.enter.prevent>
+      </label>
+    </li>
     {% if zone == "value" %}
-    <li><button type="submit" name="action" value="add_value:*" title="How many rows in each group">∑ Count of rows</button></li>
+    <li data-search="count of rows" x-show="$el.dataset.search.includes(find.toLowerCase())"><button type="submit" name="action" value="add_value:*" title="How many rows in each group">∑ Count of rows</button></li>
     {% endif %}
     {% for f in fields %}{% if not f.info.error %}{% if zone == "value" or not f.values_only %}
-    <li><button type="submit" name="action" value="add_{{ zone }}:{{ f.info.name }}" title="{{ f.kind_label }}"><span class="w-6 text-center text-base-content/60">{{ f.icon }}</span>{{ f.info.name }}</button></li>
+    <li data-search="{{ f.info.name|lower }}" x-show="$el.dataset.search.includes(find.toLowerCase())"><button type="submit" name="action" value="add_{{ zone }}:{{ f.info.name }}" title="{{ f.kind_label }}"><span class="w-6 text-center text-base-content/60">{{ f.icon }}</span>{{ f.info.name }}</button></li>
     {% endif %}{% endif %}{% endfor %}
     {% if zone == "filter" or zone == "any_filter" %}{% if value_targets %}
-    <li class="menu-title">Totals of values</li>
+    <li class="menu-title" x-show="[...$el.parentElement.querySelectorAll('[data-total]')].some(li => li.dataset.search.includes(find.toLowerCase()))">Totals of values</li>
     {% for key, label in value_targets %}
-    <li><button type="submit" name="action" value="add_{% if zone == 'any_filter' %}any_{% endif %}total_filter:{{ key }}" title="Keep only groups whose {{ label }} passes a test, e.g. more than 1,00,000">∑ {{ label }}</button></li>
+    <li data-total data-search="{{ label|lower }}" x-show="$el.dataset.search.includes(find.toLowerCase())"><button type="submit" name="action" value="add_{% if zone == 'any_filter' %}any_{% endif %}total_filter:{{ key }}" title="Keep only groups whose {{ label }} passes a test, e.g. more than 1,00,000">∑ {{ label }}</button></li>
     {% endfor %}
     {% endif %}{% endif %}
+    <li class="px-2 py-1 text-xs text-base-content/50" x-show="find && ![...$el.parentElement.querySelectorAll('[data-search]')].some(li => li.dataset.search.includes(find.toLowerCase()))">No field matches “<span x-text="find"></span>”.</li>
   </ul>
 </div>

@@ -24,13 +24,13 @@ My Insights is a reusable Django add-on. Users upload 1 or more tabular data set
    The app suggests joins between datasets based on column names, types, and value overlap. The user accepts, edits, or adds joins and chooses the join type.
 
 3. **Build a query**
-   The user builds the query by dragging fields into zones (dimensions, measures, filters, sort) or by filling in a form. They can add date ranges, group-by fields, aggregations, and calculated fields. A calculated field is a new column made from a formula, for example `Profit = Sales - Cost`. Results appear in a table with a live preview.
+   The user builds the query with each box's **+ Add** menu (with a search box) for Group by, Across, Values, Filters and Sort, and orders items with ↑ ↓ (no drag and drop since phase A). Values use the shared measures list (`measures.py`): numbers (Sum, Average, Min, Max, Median, Std Dev, Count, Distinct Count, First, Last, Range, % of Total, Count of Blanks), text (Count, Distinct Count, First, Last, Most / Least Common, Count of Blanks, Longest / Shortest length), dates (Count, Earliest, Latest, First, Last, Range in days, Distinct Days / Months) and yes/no (Count Yes, Count No, % Yes). Cards and notes use the same list. They can add date ranges, group-by fields, aggregations, and calculated fields. A calculated field is a new column made from a formula, for example `Profit = Sales - Cost`. Results appear in a table with a live preview.
 
 4. **Visualize**
    The user turns the result into a chart: bar, horizontal bar,Stacked Bar / Column Charts, line, area, pie, Donut ,catter, or combo with multiple axes. Charts update as the query changes.
 
 5. **Dashboard(HTML)**
-   The user combines charts, query results, text/notes, and KPI blocks into a dashboard. Global filters apply to every tile, and clicking a chart element filters the other tiles. Layout can be rearranged.
+   The user builds a dashboard from **tabs** of **rows**. Each row holds 1 to 5 **blocks** of equal width (100%, 50%, 33%, 25%, 20%) and has one height (S, M or L); on a phone blocks stack full width. A block is a chart, a table (a dataset's raw rows or a saved query's results, with the datatable toolbar: S/M/L, Lines, Columns), a KPI, a note, a **Filter** (for its own tab only), or a flag block (Flag counts, Flagged rows). Blocks are dragged between rows (a full row refuses the drop), rows move ↑ ↓, and blocks move to another tab. **Common filters** above the tabs apply to every tab; Filter blocks apply to their tab; both combine (AND). A block without the filter's field shows "Not filtered by …". Clicking a chart element filters the other blocks in the same tab. When Exceptions is switched on, a new dashboard gets an **Exceptions & Flags** tab (open flags of the dashboard's data, with a count badge); it can be edited or deleted like any tab. Old dashboards open as one "Overview" tab with a row per tile (Phase B1).
 
 6. **Export**
    Results export to CSV or Excel, and charts export as images,dashboards in HTML. Cells starting with `=`, `+`, `-`, or `@` are escaped so they cannot run as formulas when opened in Excel.

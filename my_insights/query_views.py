@@ -1,8 +1,8 @@
 """The query screen: fields → Group by / Values / Filters / Sort boxes → live result table.
 
 Like the link screen, the whole form is posted on every change (htmx) and drawn again by
-the server, so the result always matches what the boxes show. Dragging a field into a box
-just posts "add_group:Amount" etc., the same as clicking the box's + menu.
+the server, so the result always matches what the boxes show. A box's + Add menu posts
+"add_group:Amount" etc.; ↑ ↓ post "move_up:<key>" / "move_down:<key>".
 """
 
 import copy
@@ -22,7 +22,6 @@ from . import chart_views, charting, conf, query_dataset, querying, sql_query
 from .formula import AGGREGATES, FORMULA_KIND, FUNCTIONS
 from .query_dataset import QueryDatasetFailed
 from .querying import (
-    AGGREGATIONS,
     BLANK,
     DATE_PARTS,
     DEFAULT_OP,
@@ -424,7 +423,7 @@ def _read_form(data, workspace) -> tuple[QuerySpec, str, int | None, str]:
     top_n = _number(data.get("top_n"))
     spec.top_n = top_n if 0 < top_n <= querying.row_cap() else None
     name = " ".join(data.get("name", "").split())
-    action = data.get("action") or data.get("drop_action") or ""
+    action = data.get("action") or ""
     return spec, name, query_id, action
 
 
@@ -490,6 +489,8 @@ def _apply_action(spec: QuerySpec, action: str, catalog: dict) -> None:
         spec.sorts = [s for s in spec.sorts if s.key != target and s.target != target]
         if spec.across is not None and spec.across.key == target:
             spec.across = None
+    elif kind in ("move_up", "move_down"):
+        _move(spec, target, -1 if kind == "move_up" else 1)
     elif kind == "clear_filter":  # keep the filter, empty what it tests (ticks, text, dates)
         for item in spec.filters:
             if item.key == target:
@@ -497,6 +498,28 @@ def _apply_action(spec: QuerySpec, action: str, catalog: dict) -> None:
     elif kind == "clear":
         spec.groups, spec.values, spec.filters, spec.sorts, spec.top_n = [], [], [], [], None
         spec.across = None
+
+
+def _move(spec: QuerySpec, key: str, step: int) -> None:
+    """Swap an item with its neighbour in its own box (↑ = -1, ↓ = +1). A filter moves
+    only among the filters of its own box ("All of these" or "Any one of these")."""
+    for items in (spec.groups, spec.values, spec.sorts):
+        positions = [index for index, item in enumerate(items) if item.key == key]
+        if positions:
+            _swap(items, list(range(len(items))), positions[0], step)
+            return
+    found = next((item for item in spec.filters if item.key == key), None)
+    if found is not None:
+        same_box = [i for i, item in enumerate(spec.filters) if item.any_of == found.any_of]
+        _swap(spec.filters, same_box, spec.filters.index(found), step)
+
+
+def _swap(items: list, box: list[int], index: int, step: int) -> None:
+    """Swap items[index] with the next (or previous) item whose index is in `box`."""
+    place = box.index(index) + step
+    if 0 <= place < len(box):
+        other = box[place]
+        items[index], items[other] = items[other], items[index]
 
 
 def _remember_draft(workspace, draft_id: str, spec: QuerySpec) -> None:
@@ -593,7 +616,7 @@ def _screen_context(workspace, dataset, spec, catalog, plan, result, table, quer
             {
                 "item": item,
                 "info": info,
-                "aggregations": querying.aggregations_for(info)
+                "aggregations": querying.aggregations_for(info, item.agg)
                 if info and not info.is_total
                 else [],
                 "default_label": querying.value_label(
@@ -647,6 +670,7 @@ def _screen_context(workspace, dataset, spec, catalog, plan, result, table, quer
     hidden = workspace.built_on_query(query_id) if query_id else set()
     return _formula_context(fields) | {
         "dataset": dataset,
+        "calculated_fields": [f for f in fields if f["info"].calculated],
         "spec": spec,
         "groups": groups,
         "across": across,
@@ -666,7 +690,6 @@ def _screen_context(workspace, dataset, spec, catalog, plan, result, table, quer
         "row_count": len(result.rows) if result else 0,
         "row_cap": querying.row_cap(),
         "number_formats": NUMBER_FORMATS,
-        "aggregation_labels": {key: label for key, (label, _, _) in AGGREGATIONS.items()},
         # not the datasets made from this query: it can't ask about its own answer
         "all_datasets": [d for d in workspace.datasets.values() if d.dataset_id not in hidden],
         "blank": BLANK,

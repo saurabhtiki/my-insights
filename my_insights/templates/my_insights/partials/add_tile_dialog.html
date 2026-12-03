@@ -1,10 +1,15 @@
-{% comment %}Edit mode's "Add tile" box. Needs tile_kinds, charts, queries, kpi_choices, dashboard.{% endcomment %}
+{% comment %}Edit mode's "Add block" box. Needs tile_kinds, charts, queries, table_datasets, kpi_choices,
+filter_fields, dashboard, tab. openAddBlock(row id) opens it for one row (0 = a new row at the
+bottom of this tab).{% endcomment %}
 <dialog id="add-tile-dialog" class="modal" aria-labelledby="add-tile-title">
-  <form method="post" action="{% url 'my_insights:tile_add' dashboard.dashboard_id %}" class="modal-box space-y-4"
-        x-data="{ kind: '{% if charts %}chart{% elif queries %}table{% else %}note{% endif %}' }">
+  <form method="post" action="{% url 'my_insights:tile_add' dashboard.dashboard_id %}" class="modal-box max-w-2xl space-y-4"
+        x-data="{ kind: '{% if charts %}chart{% elif queries or table_datasets %}table{% else %}note{% endif %}', source: '{% if queries %}query{% else %}dataset{% endif %}' }">
     {% csrf_token %}
-    <h3 id="add-tile-title" class="text-lg font-bold">Add a tile</h3>
-    <div class="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Kind of tile">
+    <input type="hidden" name="tab" value="{{ tab.tab_id }}">
+    <input type="hidden" name="row_id" value="0" id="add-row-id">
+    <h3 id="add-tile-title" class="text-lg font-bold">Add a block</h3>
+    <p class="text-sm text-base-content/60" id="add-row-where">It goes into a new row at the bottom of this tab.</p>
+    <div class="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Kind of block">
       {% for key, icon, label, help in tile_kinds %}
       <label class="btn btn-sm" :class="kind === '{{ key }}' ? 'btn-primary' : 'btn-ghost border-base-300'" title="{{ help }}">
         <input type="radio" name="kind" value="{{ key }}" class="hidden" x-model="kind">{{ icon }} {{ label }}
@@ -15,7 +20,7 @@
     <fieldset class="fieldset" x-show="kind === 'chart'">
       <legend class="fieldset-legend">Saved chart</legend>
       {% if charts %}
-      <select name="chart_id" class="select w-full" title="The chart to show. Editing the chart later changes this tile too.">
+      <select name="chart_id" class="select w-full" title="The chart to show. Editing the chart later changes this block too.">
         {% for chart in charts %}<option value="{{ chart.chart_id }}">{{ chart.name }}</option>{% endfor %}
       </select>
       {% else %}
@@ -23,22 +28,49 @@
       {% endif %}
     </fieldset>
 
-    <fieldset class="fieldset" x-show="kind === 'table'" x-cloak>
-      <legend class="fieldset-legend">Saved query</legend>
-      {% if queries %}
-      <select name="query_id" class="select w-full" title="The query whose answer the table shows">
-        {% for query in queries %}<option value="{{ query.query_id }}">{{ query.name }}</option>{% endfor %}
-      </select>
-      {% else %}
-      <p class="text-sm text-base-content/60">No saved queries yet. Build a query and click Save query.</p>
-      {% endif %}
-    </fieldset>
+    <div class="space-y-2" x-show="kind === 'table'" x-cloak>
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">Show</legend>
+        <div class="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="What the table shows">
+          <label class="flex cursor-pointer items-start gap-2 rounded-box border p-3" :class="source === 'dataset' ? 'border-primary bg-primary/5' : 'border-base-300'"
+                 title="Every row of a dataset as it was uploaded, e.g. each sale line">
+            <input type="radio" name="source" value="dataset" class="radio radio-sm mt-0.5" x-model="source">
+            <span><b>Dataset</b><br><span class="text-xs text-base-content/60">Raw rows, as uploaded. Example: every sale line.</span></span>
+          </label>
+          <label class="flex cursor-pointer items-start gap-2 rounded-box border p-3" :class="source === 'query' ? 'border-primary bg-primary/5' : 'border-base-300'"
+                 title="A saved query's answer, e.g. total sales per branch">
+            <input type="radio" name="source" value="query" class="radio radio-sm mt-0.5" x-model="source">
+            <span><b>Query</b><br><span class="text-xs text-base-content/60">Calculated results. Example: total sales per branch.</span></span>
+          </label>
+        </div>
+      </fieldset>
+      <fieldset class="fieldset" x-show="source === 'dataset'">
+        <legend class="fieldset-legend">Dataset</legend>
+        {% if table_datasets %}
+        <select name="dataset_id" class="select w-full" title="The dataset whose rows the table shows">
+          {% for dataset in table_datasets %}<option value="{{ dataset.dataset_id }}">{{ dataset.name }}</option>{% endfor %}
+        </select>
+        {% else %}
+        <p class="text-sm text-base-content/60">No data loaded yet. Upload a file first.</p>
+        {% endif %}
+      </fieldset>
+      <fieldset class="fieldset" x-show="source === 'query'" x-cloak>
+        <legend class="fieldset-legend">Saved query</legend>
+        {% if queries %}
+        <select name="query_id" class="select w-full" title="The query whose answer the table shows">
+          {% for query in queries %}<option value="{{ query.query_id }}">{{ query.name }}</option>{% endfor %}
+        </select>
+        {% else %}
+        <p class="text-sm text-base-content/60">No saved queries yet. Build a query and click Save query.</p>
+        {% endif %}
+      </fieldset>
+    </div>
 
     <div class="space-y-2" x-show="kind === 'kpi'" x-cloak>
       {% if kpi_choices %}
       <fieldset class="fieldset">
         <legend class="fieldset-legend">Number to show</legend>
-        <select name="kpi_value" class="select w-full" title="A value of a saved query. The tile shows its grand total (Group by is ignored).">
+        <select name="kpi_value" class="select w-full" title="A value of a saved query. The block shows its grand total (Group by is ignored).">
           {% for key, label in kpi_choices %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
         </select>
         <p class="label">The grand total, e.g. Sum of Amount over all rows that pass the query's filters.</p>
@@ -54,9 +86,25 @@
 
     <fieldset class="fieldset" x-show="kind === 'note'" x-cloak>
       <legend class="fieldset-legend">Note</legend>
-      {# the same editor as ✎ on a Note tile; its fields are t0_text / t0_values (0 = the new tile) #}
+      {# the same editor as ✎ on a Note block; its fields are t0_text / t0_values (0 = the new block) #}
       {% include "my_insights/partials/note_editor.html" with tile=new_note t=new_note %}
     </fieldset>
+
+    <fieldset class="fieldset" x-show="kind === 'filter'" x-cloak>
+      <legend class="fieldset-legend">Filter by</legend>
+      {% if filter_fields %}
+      <select name="filter_column" class="select w-full" title="The field to test. The filter applies to the blocks in this tab only.">
+        {% for f in filter_fields %}<option value="{{ f.name }}">{{ f.name }}</option>{% endfor %}
+      </select>
+      <p class="label">Filters only this tab, e.g. Branch is one of Delhi. Common filters (above the tabs) filter every tab.</p>
+      {% else %}
+      <p class="text-sm text-base-content/60">Add a chart, table or KPI first: a filter tests a field of their data.</p>
+      {% endif %}
+    </fieldset>
+
+    <p class="text-sm text-base-content/60" x-show="kind === 'flag_counts' || kind === 'flag_rows'" x-cloak>
+      Shows the open flags of the data this dashboard uses, from the rules in Exceptions &amp; Flags.
+    </p>
 
     <fieldset class="fieldset" x-show="kind === 'kpi' || kind === 'note'" x-cloak>
       <legend class="fieldset-legend">Card colour</legend>
@@ -65,7 +113,7 @@
 
     <div class="modal-action">
       <button type="button" class="btn btn-ghost" onclick="this.closest('dialog').close()" title="Close without adding">Cancel</button>
-      <button class="btn btn-primary" title="Put this tile at the end of the dashboard">Add tile</button>
+      <button class="btn btn-primary" title="Add this block">Add block</button>
     </div>
   </form>
   <form method="dialog" class="modal-backdrop"><button aria-label="Close">close</button></form>

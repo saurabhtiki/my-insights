@@ -14,6 +14,11 @@ pytestmark = pytest.mark.django_db
 HOME = reverse("my_insights:home")
 
 
+@pytest.fixture(autouse=True)
+def _plain_dashboards(no_flags_tab):
+    """New dashboards here get no Exceptions & Flags tab: these tests are about tiles."""
+
+
 def url(name, *args):
     return reverse(f"my_insights:{name}", args=args)
 
@@ -102,18 +107,20 @@ def test_table_tile_sorts_and_pages_inside_itself(setup, client):
     assert body.index("A1") < body.index("B2")  # A1 (300) first by Sum of Amount, biggest first
 
 
-def test_edit_mode_saves_order_sizes_and_texts(setup, client):
+def test_edit_mode_saves_places_heights_and_texts(setup, client):
     _, query, board = setup
     add(client, board, kind="chart", chart_id=1)
     add(client, board, kind="kpi", kpi_value=f"{query.query_id}:{query.spec.values[0].key}")
     add(client, board, kind="note", text="first")
+    first, second, third = board.tabs[0].rows  # one row per new block
     response = client.post(
         url("dashboard_layout", board.dashboard_id),
         {
-            "order": ["3", "1", "2"],
-            "t1_width": "full",
-            "t1_height": "tall",
-            "t2_width": "huge",  # not a size: kept as it was
+            "tab": board.tabs[0].tab_id,
+            # the KPI dragged next to the chart
+            "place": [f"{first.row_id}:1", f"{first.row_id}:2", f"{third.row_id}:3"],
+            f"r{first.row_id}_height": "L",
+            f"r{third.row_id}_height": "huge",  # not a height: kept as it was
             "t2_title": "Total sales",
             "t2_subtitle": "April to date",
             "t3_text": "second",
@@ -121,26 +128,24 @@ def test_edit_mode_saves_order_sizes_and_texts(setup, client):
         headers=HTMX,
     )
     assert response.status_code == 200 and 'id="dashboard-grid"' in response.content.decode()
-    assert [t.tile_id for t in board.tiles] == [3, 1, 2]
-    assert (board.tiles[1].width, board.tiles[1].height) == ("full", "tall")
-    assert board.tiles[2].width == "third" and board.tiles[2].title == "Total sales"
-    assert board.tiles[2].subtitle == "April to date" and board.tiles[0].text == "second"
+    assert (first.tile_ids, second.tile_ids, third.tile_ids) == ([1, 2], [], [3])
+    assert (first.height, third.height) == ("L", "S")
+    assert board.tiles[1].title == "Total sales" and board.tiles[1].subtitle == "April to date"
+    assert board.tiles[2].text == "second"
 
     # KPI and note texts are edited behind ✎ (hidden until clicked), not shown twice
     page = client.get(url("dashboard", board.dashboard_id) + "?edit=1").content.decode()
     assert page.count("data-tile-editor x-show") == 2 and page.count('x-data="tileEditor()"') == 2
     # only those tiles hide their body while editing (a chart has no "editing" to read)
     assert page.count('x-show="!editing" class="card-body') == 2
-    # only the size menus save on "change" (Sortable fires its own "change" mid-drag)
-    assert "change[target.matches('[data-tile-size]')]" in page
-    assert page.count("<select data-tile-size") == 4  # chart: width + height, KPI and note: width
+    # only the height menus save on "change" (Sortable fires its own "change" mid-drag)
+    assert "change[target.matches('[data-row-height]')]" in page
+    assert page.count("<select data-row-height") == 3  # one per row, the empty one too
     view = client.get(url("dashboard", board.dashboard_id)).content.decode()
     assert "data-tile-editor x-show" not in view
 
-    client.post(url("dashboard_layout", board.dashboard_id), {"order": ["2"]}, headers=HTMX)
-    assert [t.tile_id for t in board.tiles] == [2, 3, 1]  # none lost
     client.post(url("tile_remove", board.dashboard_id, 3), headers=HTMX)
-    assert [t.tile_id for t in board.tiles] == [2, 1]
+    assert [t.tile_id for t in board.tiles] == [1, 2] and third.tile_ids == []
 
 
 def test_global_filters_save_and_name_the_fields_that_changed(setup, client):

@@ -1,0 +1,47 @@
+{% comment %}The tab bar. Each tab is a link (?tab=3): only the open tab's blocks load. A tab with
+flag blocks gets its open-flag count, loaded after the page. In Edit mode the open tab can be
+renamed, moved ← →, deleted, and new tabs added. Needs tabs, tab, dashboard, edit.{% endcomment %}
+<nav class="space-y-2" aria-label="Dashboard tabs">
+  <div role="tablist" class="tabs tabs-border flex-nowrap overflow-x-auto">
+    {% for item in tabs %}
+    <a role="tab" href="?{% if edit %}edit=1&{% endif %}tab={{ item.tab.tab_id }}"
+       class="tab gap-2 whitespace-nowrap {% if item.tab.tab_id == tab.tab_id %}tab-active font-semibold{% endif %}"
+       {% if item.tab.tab_id == tab.tab_id %}aria-selected="true"{% endif %}
+       title="{{ item.tab.name }}: {{ item.blocks }} block{{ item.blocks|pluralize }}">
+      {{ item.tab.name }}
+      {% if item.flags %}<span hx-get="{% url 'my_insights:dashboard_flag_badge' dashboard.dashboard_id %}" hx-trigger="load" hx-swap="outerHTML"></span>{% endif %}
+    </a>
+    {% endfor %}
+  </div>
+  {% if edit %}
+  <form method="post" action="{% url 'my_insights:dashboard_tab' dashboard.dashboard_id %}" class="flex flex-wrap items-center gap-2">
+    {% csrf_token %}<input type="hidden" name="tab" value="{{ tab.tab_id }}">
+    <input name="name" value="{{ tab.name }}" maxlength="40" class="input input-sm w-52" aria-label="Tab name"
+           title="This tab's name. Press Enter or click Rename to save it.">
+    <button type="submit" name="action" value="rename" class="btn btn-ghost btn-sm" title="Save the tab's new name">Rename</button>
+    <div class="join">
+      <button type="submit" name="action" value="left" class="btn btn-ghost btn-sm join-item" {% if tabs.0.tab.tab_id == tab.tab_id %}disabled{% endif %}
+              title="Move this tab to the left" aria-label="Move tab left">←</button>
+      <button type="submit" name="action" value="right" class="btn btn-ghost btn-sm join-item" {% with last=tabs|last %}{% if last.tab.tab_id == tab.tab_id %}disabled{% endif %}{% endwith %}
+              title="Move this tab to the right" aria-label="Move tab right">→</button>
+    </div>
+    <button type="submit" name="action" value="remove" class="btn btn-ghost btn-sm text-error" {% if tabs|length == 1 %}disabled{% endif %}
+            onclick="return confirm('Delete tab “{{ tab.name|escapejs }}” and its blocks? The saved charts and queries are kept.')"
+            title="{% if tabs|length == 1 %}A dashboard keeps at least one tab{% else %}Delete this tab and its blocks (the saved charts and queries are kept){% endif %}">Delete tab</button>
+    <span class="flex-1"></span>
+    {% if tabs|length < max_tabs %}
+    <div class="dropdown dropdown-end">
+      <div tabindex="0" role="button" class="btn btn-sm" title="Add a tab (up to {{ max_tabs }})">＋ Add tab</div>
+      <ul tabindex="0" class="menu dropdown-content menu-sm z-30 mt-1 w-64 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
+        <li><button type="submit" name="action" value="add" title="An empty tab: add rows and blocks to it">Empty tab</button></li>
+        {% if exceptions_on %}
+        <li><button type="submit" name="action" value="add_flags" title="A tab with open flag counts by severity and a table of flagged rows, for this dashboard's data">⚑ Exceptions &amp; Flags</button></li>
+        {% endif %}
+      </ul>
+    </div>
+    {% else %}
+    <span class="text-xs text-base-content/60">{{ max_tabs }} tabs: the most a dashboard can have.</span>
+    {% endif %}
+  </form>
+  {% endif %}
+</nav>

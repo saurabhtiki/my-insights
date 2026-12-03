@@ -23,6 +23,7 @@ from decimal import Decimal, InvalidOperation
 import duckdb
 from django.utils import timezone
 
+from . import measures
 from .formula import Compiled, Fields, FormulaError, compile_formula
 from .loading import display_value, quote_name
 from .workspace import CalculatedField, QuerySpec, SavedQuery, ValueItem
@@ -36,25 +37,10 @@ MAX_NAME_LENGTH = 100
 MAX_FIELD_NAME_LENGTH = 60
 MAX_ACROSS = 50  # columns made by an Across field (each value field makes one per value)
 
-# key: (label, SQL template, kinds it works on — None = any)
-AGGREGATIONS = {
-    "sum": ("Sum", "sum({})", {"number"}),
-    "avg": ("Average", "avg({})", {"number"}),
-    "median": ("Median", "median({})", {"number"}),
-    "count": ("Count", "count({})", None),
-    "count_unique": ("Count unique", "count(DISTINCT {})", None),
-    "min": ("Min", "min({})", None),
-    "max": ("Max", "max({})", None),
-}
-AGGREGATION_HELP = {
-    "sum": "Adds the values up",
-    "avg": "Total ÷ number of filled rows",
-    "median": "The middle value: half are below it, half above",
-    "count": "Rows where this field is not blank",
-    "count_unique": "How many different values, e.g. 3 branches",
-    "min": "The smallest (or earliest) value",
-    "max": "The biggest (or latest) value",
-}
+# key: (label, SQL template, kinds it works on). Kept for older callers; the full list with
+# per-type labels and tooltips is measures.MEASURES.
+AGGREGATIONS = {key: (m.label, m.sql, set(m.kinds)) for key, m in measures.MEASURES.items()}
+AGGREGATION_HELP = {key: m.help for key, m in measures.MEASURES.items()}
 DATE_PARTS = {
     "day": ("Day", "CAST({} AS DATE)"),
     "week": ("Week", "CAST(date_trunc('week', {}) AS DATE)"),
@@ -221,19 +207,22 @@ def _profile_kind(compiled: Compiled) -> str:
     return {"yes/no": "boolean"}.get(compiled.kind, compiled.kind)
 
 
-def aggregations_for(info: FieldInfo) -> list[tuple[str, str, str]]:
-    """(key, label, help) of the aggregations that make sense for this field."""
-    return [
-        (key, label, AGGREGATION_HELP[key])
-        for key, (label, _, kinds) in AGGREGATIONS.items()
-        if kinds is None or info.kind_class in kinds
-    ]
+def aggregations_for(info: FieldInfo, current: str = "") -> list[tuple[str, str, str]]:
+    """(key, label, help) of the measures that make sense for this field. `current`: the
+    value's own measure, kept in the list when it still works but is no longer offered
+    (Min / Max of a yes/no field in a query saved before), so the next change keeps it."""
+    kind = info.kind_class
+    found = [(m.key, m.label_for(kind), m.help_for(kind)) for m in measures.measures_for(kind)]
+    if current and measures.fits(current, kind) and all(key != current for key, _, _ in found):
+        measure = measures.MEASURES[current]
+        found.append((current, measure.label_for(kind), measure.help_for(kind)))
+    return found
 
 
 def default_aggregation(info: FieldInfo) -> str:
     if info.is_total:
         return "formula"
-    return "sum" if info.kind_class == "number" else "count_unique"
+    return measures.default_for(info.kind_class)
 
 
 def value_label(item: ValueItem, catalog: dict) -> str:
@@ -243,8 +232,11 @@ def value_label(item: ValueItem, catalog: dict) -> str:
         return "Count of rows"
     if item.agg == "formula":
         return item.column
-    label = AGGREGATIONS.get(item.agg, ("Value",))[0]
-    return f"{label} of {item.column}"
+    measure = measures.MEASURES.get(item.agg)
+    if measure is None:
+        return f"Value of {item.column}"
+    info = catalog.get(item.column)
+    return f"{measure.heading_for(info.kind_class if info else '')} of {item.column}"
 
 
 def group_label(item, catalog: dict) -> str:
@@ -330,6 +322,7 @@ def plan_query(
 
     values = []  # (key, sql)
     value_sql_by_key = {}
+    window_keys = set()  # % of Total: a share of all rows, worked out with OVER ()
     for index, item in enumerate(spec.values):
         built = _value_sql(item, catalog, dataset, plan)
         if built is None:
@@ -338,9 +331,13 @@ def plan_query(
         key = f"v{index}"
         values.append((key, sql))
         value_sql_by_key[item.key] = (key, sql)
+        if measures.is_window(item.agg):
+            window_keys.add(key)
         number_format = item.number_format if item.number_format in FORMAT_KEYS else ""
-        if not number_format and kind_class(kind) == "number":
-            number_format = "0" if kind == "integer" and item.agg not in ("avg", "median") else "2"
+        if measures.is_percent(item.agg):  # keep the % sign; ₹ makes no sense on a share
+            number_format = "p" + number_format[-1] if number_format else measures.PERCENT_FORMAT
+        elif not number_format and kind_class(kind) == "number":
+            number_format = "0" if kind == "integer" else "2"
         plan.columns.append(
             ResultColumn(key, value_label(item, catalog), kind, "", number_format, True)
         )
@@ -353,7 +350,9 @@ def plan_query(
             target = value_sql_by_key.get(item.value_key)
             if target is None:
                 continue  # its value was removed or has a problem (already reported)
-            built = _total_condition(item, target[1], plan)
+            # tested on the grouped result (result.v0…), after every value is worked out, so
+            # a "% of Total" is a share of all groups, not only of the groups that pass
+            built = _total_condition(item, f"result.{target[0]}", plan)
             if built:
                 having_parts[item.any_of].append(built)
             continue
@@ -381,8 +380,6 @@ def plan_query(
         sql += " WHERE " + where
     if groups and values:
         sql += " GROUP BY " + ", ".join(str(n) for n in range(1, len(groups) + 1))
-    if having:
-        sql += " HAVING " + having
 
     order = []
     keys_by_item = {item.key: f"g{i}" for i, item in enumerate(spec.groups)}
@@ -395,6 +392,8 @@ def plan_query(
     used = {o.split()[0] for o in order}
     order += [f"{key} ASC NULLS LAST" for key, _ in groups if key not in used]
     outer = f"SELECT * FROM ({sql}) AS result"
+    if having:
+        outer += " WHERE " + having
     if order:
         outer += " ORDER BY " + ", ".join(order)
     plan.params = where_params + having_params
@@ -408,22 +407,37 @@ def plan_query(
     conditions = [where] if where else []
     params = list(where_params)
     prefix = ""
+    base_where = " WHERE " + where if where else ""
+    keep_shown = ""
     if groups and (spec.top_n or having):
         match = " AND ".join(f"shown.{key} IS NOT DISTINCT FROM ({gsql})" for key, gsql in groups)
         conditions.append(f"EXISTS (SELECT 1 FROM shown WHERE {match})")
         prefix = f"WITH shown AS ({plan.sql}) "
         params = plan.params + params
+        cell_match = " AND ".join(
+            f"shown.{key} IS NOT DISTINCT FROM cell.{key}" for key, _ in groups
+        )
+        keep_shown = f" WHERE EXISTS (SELECT 1 FROM shown WHERE {cell_match})"
     total_where = " WHERE " + " AND ".join(conditions) if conditions else ""
-    totals = ", ".join(f"{sql} AS {key}" for key, sql in values)
+    # With Top N or a total filter only some groups are shown, so their shares don't make a
+    # whole: the Total of a "% of Total" stays empty then (e.g. Top 3 → not 100%).
+    partial = bool(prefix)
+    totals = ", ".join(
+        f"{'NULL' if partial and key in window_keys else sql} AS {key}" for key, sql in values
+    )
     if groups:
         plan.total_sql = f"{prefix}SELECT {totals} FROM {source}{total_where}"
         plan.total_params = params
     if plan.across is not None:
         cells = ", ".join(f"{sql} AS {key}" for key, sql in [*groups, ("a0", across_sql), *values])
         numbers = ", ".join(str(n) for n in range(1, len(groups) + 2))
+        # every cell first, then only the shown groups: a "% of Total" cell stays a share
+        # of all rows, like the same value in the plain table
+        order_cells = ", ".join(f"{key} NULLS LAST" for key in [*(key for key, _ in groups), "a0"])
         plan.cell_sql = (
-            f"{prefix}SELECT {cells} FROM {source}{total_where} GROUP BY {numbers} "
-            f"ORDER BY {numbers.replace(',', ' NULLS LAST,')} NULLS LAST LIMIT {int(cap) + 1}"
+            f"{prefix}SELECT * FROM (SELECT {cells} FROM {source}{base_where} "
+            f"GROUP BY {numbers}) AS cell{keep_shown} "
+            f"ORDER BY {order_cells} LIMIT {int(cap) + 1}"
         )
         plan.cell_params = params
         plan.across_total_sql = (
@@ -447,10 +461,13 @@ def _records_plan(plan, catalog, dataset, where, where_params, top_n, cap) -> Qu
     limit = min(top_n, cap) if top_n else cap + 1  # +1 tells us there are more
     plan.sql = f"{sql} LIMIT {int(limit)}"
     plan.params = where_params
-    plan.notes.append(
-        "Showing the rows themselves. Put a field in Group by or Values to get totals instead."
-    )
+    plan.notes.append(RECORDS_NOTE)
     return plan
+
+
+RECORDS_NOTE = (
+    "Showing the rows themselves. Put a field in Group by or Values to get totals instead."
+)
 
 
 def row_cap() -> int:
@@ -487,24 +504,19 @@ def _value_sql(item: ValueItem, catalog: dict, dataset, plan: QueryPlan):
         return None
     if info.is_total:
         return info.sql, info.kind
-    agg = AGGREGATIONS.get(item.agg)
-    if agg is None or (agg[2] is not None and info.kind_class not in agg[2]):
-        agg_key = default_aggregation(info)
-        agg = AGGREGATIONS[agg_key]
-        item.agg = agg_key
-    kind = value_kind(item, info)
-    return agg[1].format(info.sql), kind
+    if not measures.fits(item.agg, info.kind_class):
+        item.agg = default_aggregation(info)
+    order = "src.rowid" if dataset.link is None else None  # a combined dataset is a view
+    return measures.measure_sql(item.agg, info.sql, order), value_kind(item, info)
 
 
 def value_kind(item: ValueItem, info: FieldInfo | None) -> str:
     """The kind of a value's result, e.g. Sum of a whole-number column is a whole number."""
-    if item.agg in ("rows", "count", "count_unique") or info is None:
+    if item.agg == "rows" or info is None:
         return "integer"
-    if info.is_total or item.agg in ("min", "max"):
+    if info.is_total:
         return info.kind
-    if item.agg == "sum":
-        return "integer" if info.kind == "integer" else "number"
-    return "number"
+    return measures.result_kind(item.agg, info.kind)
 
 
 def _number(text: str) -> float | None:
@@ -785,6 +797,8 @@ def format_value(value, column: ResultColumn) -> str:
     ):
         rupee = column.number_format.startswith("r")
         text = indian_number(value, int(column.number_format[-1]))
+        if column.number_format.startswith("p"):
+            return f"{text}%"
         return f"₹ {text}" if rupee else text
     return display_value(value)
 

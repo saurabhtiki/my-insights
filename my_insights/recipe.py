@@ -33,8 +33,11 @@ from . import (
 from .dashboard import (
     HEIGHTS,
     TILE_COLORS,
+    TILE_KINDS,
     TONES,
     WIDTHS,
+    clean_tab_name,
+    fix_layout,
     query_tiles,
     source_datasets,
     tile_source,
@@ -59,7 +62,6 @@ logger = logging.getLogger(__name__)
 VERSION = 2  # 2: SQL queries (phase 11c)
 MARKER = "my_insights_recipe"
 NAME_LENGTH = 100
-TILE_KINDS = {"chart", "table", "kpi", "note"}
 JOIN_TYPES = {"left", "inner", "full"}
 # Settings a recipe brings in are checked like the screens check them: keys and colours end
 # up inside page scripts, so anything odd is refused or reset (a recipe may come from anyone).
@@ -139,6 +141,8 @@ def to_recipe(workspace: Workspace, name: str, keep_secrets: bool = True) -> dic
                     "tiles": [dataclasses.asdict(t) for t in d.tiles],
                     "filters": [dataclasses.asdict(f) for f in d.filters],
                     "next_tile_id": d.next_tile_id,
+                    "tabs": [dataclasses.asdict(t) for t in d.tabs],  # none: an old recipe
+                    "next_part_id": d.next_part_id,
                 }
                 for d in workspace.dashboards.values()
             ],
@@ -210,6 +214,7 @@ def _needed_columns(workspace: Workspace, ordered: list) -> dict[int, set[str]]:
             add(spec.dataset_id, query_fields(spec))
     for dashboard in workspace.dashboards.values():
         wanted = {f.column for f in dashboard.filters if f.column}
+        wanted |= {t.filter.column for t in dashboard.tiles if t.filter and t.filter.column}
         for dataset in _dashboard_datasets(workspace, dashboard):
             add(dataset.dataset_id, wanted & {c.name for c in dataset.columns})
 
@@ -253,6 +258,12 @@ def _required_sources(workspace: Workspace) -> set[int]:
     }
     roots |= {d.dataset_id for d in workspace.datasets.values() if d.calculated}
     roots |= {d.dataset_id for d in workspace.datasets.values() if d.link or d.query_id}
+    roots |= {  # dashboard tables of a dataset's raw rows
+        t.dataset_id
+        for d in workspace.dashboards.values()
+        for t in d.tiles
+        if t.dataset_id is not None
+    }
     required, waiting = set(), list(roots)
     while waiting:
         dataset_id = waiting.pop()
@@ -420,6 +431,12 @@ def _check(data: dict) -> dict:
             tile.tone = tile.tone if tile.tone in TONES else "soft"
             if tile.chart_id is not None and tile.chart_id not in charts:
                 raise _Bad(f"{where} shows a chart that is not in the recipe.")
+            if tile.source not in ("query", "dataset"):
+                raise _Bad(f"{where} has a table of unknown source “{tile.source[:20]}”.")
+            if tile.dataset_id is not None and tile.dataset_id not in ids:
+                raise _Bad(f"{where} shows a dataset that is not in the recipe.")
+            if tile.filter is not None:
+                _clean_filter(tile.filter, where)
             used = [tile.query_id, *(value.query_id for value in tile.values)]
             if any(q is not None and q not in queries for q in used):
                 raise _Bad(f"{where} shows a query that is not in the recipe.")
@@ -428,6 +445,9 @@ def _check(data: dict) -> dict:
         dashboard.next_tile_id = max(
             [dashboard.next_tile_id, *(t.tile_id + 1 for t in dashboard.tiles)]
         )
+        for tab in dashboard.tabs:
+            tab.name = clean_tab_name(tab.name) or "Tab"
+        fix_layout(dashboard)  # an old recipe (no tabs): one "Overview" tab, a row per tile
         dashboards.append(dashboard)
     return {
         "token": secrets.token_hex(8),  # the match form sends it back: still this recipe?
@@ -907,6 +927,10 @@ def _build_all(workspace: Workspace, recipe: dict, matches: dict, built: _Built)
         for item in new.filters:
             item.column = everywhere.get(item.column, item.column)
         for tile in new.tiles:
+            if tile.filter is not None:
+                tile.filter.column = everywhere.get(tile.filter.column, tile.filter.column)
+            if tile.dataset_id is not None:
+                tile.dataset_id = dataset_ids.get(tile.dataset_id)
             tile.chart_id = chart_ids.get(tile.chart_id) if tile.chart_id is not None else None
             tile.query_id = query_ids.get(tile.query_id) if tile.query_id is not None else None
             for value in tile.values:

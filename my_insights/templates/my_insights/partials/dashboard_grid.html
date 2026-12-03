@@ -1,87 +1,126 @@
 {% comment %}
-The tile grid: 12 columns on a big screen, 2 on a tablet, every tile full width on a phone.
-Tiles are packed (dashboard.html, packTiles): a short tile can sit under another one next
-to a tall tile, so no space is left empty.
-Each tile box loads its own content (dashboard_tile.html) on load, and again on
-"tile-reload" (a filter on one of its fields changed). In Edit mode the grid is one form:
-any change (drag, size, text) saves and redraws it. Only the size menus save on "change":
-Sortable fires its own "change" event mid-drag, which must not redraw the grid.
+The open tab: rows of 1 to 5 blocks, all the same width, one height per row (S, M, L). On a
+phone every block is full width and only as tall as its content (up to the row's
+height). Each block box loads its own content (dashboard_tile.html)
+on load, and again on "tile-reload" (a filter on one of its fields changed).
+In Edit mode the tab is one form: a drag, a row height, a row button or a text Save posts it
+and redraws it. Only the height menus save on "change": Sortable fires its own "change" event
+mid-drag, which must not redraw the tab; and only the tab's own
+submit counts (a table's search or a Filter block inside a block has its own form). Each block's hidden "place" input says "row:block";
+the drag script sets its row when the block lands in another row.
 {% endcomment %}{% load my_insights %}
-<{% if edit %}form{% else %}div{% endif %} id="dashboard-grid"
-  {% if edit %}hx-post="{% url 'my_insights:dashboard_layout' dashboard.dashboard_id %}" hx-trigger="change[target.matches('[data-tile-size]')], layout-changed"
-  hx-target="this" hx-swap="outerHTML" hx-indicator="#layout-busy" aria-label="Tiles (Edit mode)"{% endif %}>
-  {% if edit %}{% csrf_token %}{% endif %}
-  {% if tiles %}
-  <div data-tile-grid {% if edit %}data-edit{% endif %} class="grid grid-cols-12 gap-4">
-    {% for t in tiles %}{% with tile=t.tile %}
-    <article data-tile="{{ tile.tile_id }}" data-fields="{{ t.fields }}"
-             {% if edit and tile.kind == "kpi" or edit and tile.kind == "note" %}x-data="tileEditor()"{% endif %}
-             class="card card-border col-span-12 min-w-0 self-start {{ tile|tile_color }}
-                    {% if tile.width == 'third' %}md:col-span-6 lg:col-span-4{% elif tile.width == 'half' %}md:col-span-6{% elif tile.width == 'two_thirds' %}lg:col-span-8{% endif %}
-                    {% if edit %}border-dashed border-primary/40{% endif %}">
-      {% if edit %}
-      <input type="hidden" name="order" value="{{ tile.tile_id }}">
-      {# the edit bar and editor stay plain on a coloured card, so they stay readable #}
-      <div class="flex flex-wrap items-center gap-2 rounded-t-box border-b border-base-300 bg-base-100 px-3 py-2 text-base-content">
-        <span data-tile-handle class="cursor-grab select-none text-base-content/50" title="Drag to move this tile">⠿</span>
-        <span class="badge badge-ghost badge-sm" title="{{ t.kind_label }} tile">{{ t.icon }} {{ t.kind_label }}</span>
-        <span class="flex-1"></span>
-        <select data-tile-size name="t{{ tile.tile_id }}_width" class="select select-xs w-28" title="How wide the tile is (on a phone every tile is full width)">
-          {% for key, label in widths %}<option value="{{ key }}" {% if key == tile.width %}selected{% endif %}>{{ label }}</option>{% endfor %}
+<{% if edit %}form{% else %}div{% endif %} id="dashboard-grid" class="space-y-4"
+  {% if edit %}hx-post="{% url 'my_insights:dashboard_layout' dashboard.dashboard_id %}" hx-trigger="change[target.matches('[data-row-height]')], layout-changed, submit[target.id === 'dashboard-grid']"
+  hx-target="this" hx-swap="outerHTML" hx-indicator="#layout-busy" aria-label="Rows and blocks (Edit mode)"{% endif %}>
+  {% if edit %}{% csrf_token %}<input type="hidden" name="tab" value="{{ tab.tab_id }}">{% endif %}
+  {% if layout_problem %}<div role="alert" class="alert alert-soft alert-warning text-sm"><span>{{ layout_problem }}</span></div>{% endif %}
+  {% if edit %}<div id="layout-message" role="status" aria-live="polite" class="hidden alert alert-soft alert-warning text-sm"></div>{% endif %}
+
+  {% for r in rows %}{% if r.items or edit %}
+  <section data-row="{{ r.row.row_id }}" class="space-y-2" aria-label="Row {{ forloop.counter }}">
+    {% if edit %}
+    <div class="flex flex-wrap items-center gap-2 rounded-box border border-dashed border-base-300 bg-base-100 px-3 py-1.5 text-sm">
+      <span class="font-medium" title="A row holds 1 to {{ max_blocks }} blocks, all the same width">Row {{ forloop.counter }}</span>
+      <span class="text-xs text-base-content/60">{{ r.items|length }} of {{ max_blocks }} blocks{% if r.items %} · {{ r.width }} each{% endif %}</span>
+      <span class="flex-1"></span>
+      <label class="flex items-center gap-1 text-xs text-base-content/60" title="One height for every block in this row">Height
+        <select data-row-height name="r{{ r.row.row_id }}_height" class="select select-xs w-16">
+          {% for key, label, help in row_heights %}<option value="{{ key }}" title="{{ help }}" {% if key == r.row.height %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
-        {% if tile.kind == "chart" or tile.kind == "table" %}
-        <select data-tile-size name="t{{ tile.tile_id }}_height" class="select select-xs w-20" title="Short or tall: a tall chart is bigger, a tall table shows 25 rows a page">
-          {% for key, label in heights %}<option value="{{ key }}" {% if key == tile.height %}selected{% endif %}>{{ label }}</option>{% endfor %}
-        </select>
-        {% endif %}
+      </label>
+      <button type="button" class="btn btn-ghost btn-xs" {% if r.full %}disabled{% endif %}
+              onclick="openAddBlock({{ r.row.row_id }})"
+              title="{% if r.full %}This row is full ({{ max_blocks }} blocks){% else %}Add a block to this row: the blocks share the width{% endif %}">＋ Add block</button>
+      <div class="join">
+        <button type="submit" name="action" value="row_up:{{ r.row.row_id }}" class="btn btn-ghost btn-xs join-item" {% if forloop.first %}disabled{% endif %}
+                title="Move this row up" aria-label="Move row {{ forloop.counter }} up">↑</button>
+        <button type="submit" name="action" value="row_down:{{ r.row.row_id }}" class="btn btn-ghost btn-xs join-item" {% if forloop.last %}disabled{% endif %}
+                title="Move this row down" aria-label="Move row {{ forloop.counter }} down">↓</button>
+      </div>
+      <button type="submit" name="action" value="row_remove:{{ r.row.row_id }}" class="btn btn-ghost btn-xs btn-square text-error"
+              {% if r.items %}onclick="return confirm('Remove this row and its {{ r.items|length }} block{{ r.items|length|pluralize }}? The saved charts and queries are kept.')"{% endif %}
+              title="Remove this row and its blocks (the saved charts and queries are kept)" aria-label="Remove row {{ forloop.counter }}">✕</button>
+    </div>
+    {% endif %}
+    <div data-row-blocks data-row-id="{{ r.row.row_id }}" class="flex flex-col gap-4 md:flex-row">
+      {% for t in r.items %}{% with tile=t.tile %}
+      <article data-tile="{{ tile.tile_id }}" data-fields="{{ t.fields }}"
+               {% if edit and tile.kind == "kpi" or edit and tile.kind == "note" %}x-data="tileEditor()"{% endif %}
+               class="card card-border flex min-w-0 flex-col md:flex-1 md:basis-0 {{ tile|tile_color }}
+                      {% if edit %}border-dashed border-primary/40 {% if r.row.height == 'S' %}min-h-[140px]{% elif r.row.height == 'L' %}min-h-[540px]{% else %}min-h-[340px]{% endif %}
+                      {% elif r.row.height == 'S' %}max-h-[140px] md:h-[140px]{% elif r.row.height == 'L' %}max-h-[540px] md:h-[540px]{% else %}max-h-[340px] md:h-[340px]{% endif %}">
+        {% if edit %}
+        <input type="hidden" name="place" value="{{ r.row.row_id }}:{{ tile.tile_id }}" data-place>
+        {# the edit bar and editor stay plain on a coloured card, so they stay readable #}
+        <div class="flex flex-wrap items-center gap-2 rounded-t-box border-b border-base-300 bg-base-100 px-3 py-2 text-base-content">
+          <span data-tile-handle class="cursor-grab select-none text-base-content/50" title="Drag to move this block, also into another row">⠿</span>
+          <span class="badge badge-ghost badge-sm" title="{{ t.kind_label }} block">{{ t.icon }} {{ t.kind_label }}</span>
+          <span class="flex-1"></span>
+          {% if tile.kind == "kpi" or tile.kind == "note" %}
+          <div class="dropdown dropdown-end">
+            <div tabindex="0" role="button" class="btn btn-ghost btn-xs btn-square" aria-label="Card colour"
+                 title="Colour of this card, e.g. green for sales, red for returns">🎨</div>
+            <div tabindex="0" class="dropdown-content z-30 mt-1 w-60 rounded-box border border-base-300 bg-base-100 p-3 text-base-content shadow-lg">
+              {% include "my_insights/partials/color_picker.html" with prefix=t.prefix color=tile.color tone=tile.tone save=True %}
+            </div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-xs btn-square" x-show="!editing" @click="edit()" aria-label="Edit the text"
+                  title="{% if tile.kind == 'note' %}Change the note: text, formatting and live values{% else %}Change the KPI's title and small line{% endif %}">✎</button>
+          {% endif %}
+          {% if tabs|length > 1 %}
+          <div class="dropdown dropdown-end">
+            <div tabindex="0" role="button" class="btn btn-ghost btn-xs" title="Move this block to another tab (it goes to the bottom, in a row of its own)">Move to tab…</div>
+            <ul tabindex="0" class="menu dropdown-content menu-sm z-30 mt-1 w-56 rounded-box border border-base-300 bg-base-100 p-2 text-base-content shadow-lg">
+              {% for other in tabs %}{% if other.tab.tab_id != tab.tab_id %}
+              <li><button type="submit" name="action" value="to_tab:{{ tile.tile_id }}:{{ other.tab.tab_id }}" title="Move to the tab “{{ other.tab.name }}”">{{ other.tab.name }}</button></li>
+              {% endif %}{% endfor %}
+            </ul>
+          </div>
+          {% endif %}
+          <button type="button" class="btn btn-ghost btn-xs btn-square text-error" aria-label="Remove this block"
+                  hx-post="{% url 'my_insights:tile_remove' dashboard.dashboard_id tile.tile_id %}" hx-target="#dashboard-grid" hx-swap="outerHTML"
+                  hx-confirm="Remove this block from the dashboard? The chart or query itself is kept." title="Remove this block (the saved chart or query is kept)">✕</button>
+        </div>
         {% if tile.kind == "kpi" or tile.kind == "note" %}
-        <div class="dropdown dropdown-end">
-          <div tabindex="0" role="button" class="btn btn-ghost btn-xs btn-square" aria-label="Card colour"
-               title="Colour of this card, e.g. green for sales, red for returns">🎨</div>
-          <div tabindex="0" class="dropdown-content z-30 mt-1 w-60 rounded-box border border-base-300 bg-base-100 p-3 text-base-content shadow-lg">
-            {% include "my_insights/partials/color_picker.html" with prefix=t.prefix color=tile.color tone=tile.tone save=True %}
+        {# click-to-edit: shown only after ✎; saved with Save, undone with Cancel #}
+        <div data-tile-editor x-show="editing" x-cloak class="space-y-2 bg-base-100 px-3 py-3 text-base-content">
+          {% if tile.kind == "kpi" %}
+          <input name="t{{ tile.tile_id }}_title" value="{{ tile.title }}" maxlength="100" class="input input-sm w-full"
+                 placeholder="Title (empty = the value's name)" aria-label="KPI title" title="The words above the number. Leave empty to use the value's name">
+          <input name="t{{ tile.tile_id }}_subtitle" value="{{ tile.subtitle }}" maxlength="120" class="input input-sm w-full"
+                 placeholder="Small line under it (optional)" aria-label="KPI note" title="Optional: a small line under the number, e.g. April to date">
+          {% else %}
+          {% include "my_insights/partials/note_editor.html" %}
+          {% endif %}
+          <div class="flex justify-end gap-2">
+            <button type="button" class="btn btn-ghost btn-xs" @click="cancel()" title="Close without saving the changes">Cancel</button>
+            <button type="button" class="btn btn-primary btn-xs" @click="htmx.trigger($el.closest('form'), 'layout-changed')" title="Save the text">Save</button>
           </div>
         </div>
-        <button type="button" class="btn btn-ghost btn-xs btn-square" x-show="!editing" @click="edit()" aria-label="Edit the text"
-                title="{% if tile.kind == 'note' %}Change the note: text, formatting and live values{% else %}Change the KPI's title and small line{% endif %}">✎</button>
         {% endif %}
-        <button type="button" class="btn btn-ghost btn-xs btn-square text-error" aria-label="Remove this tile"
-                hx-post="{% url 'my_insights:tile_remove' dashboard.dashboard_id tile.tile_id %}" hx-target="#dashboard-grid" hx-swap="outerHTML"
-                hx-confirm="Remove this tile from the dashboard? The chart or query itself is kept." title="Remove this tile (the saved chart or query is kept)">✕</button>
-      </div>
-      {% if tile.kind == "kpi" or tile.kind == "note" %}
-      {# click-to-edit: shown only after ✎; saved with Save, undone with Cancel #}
-      <div data-tile-editor x-show="editing" x-cloak class="space-y-2 bg-base-100 px-3 py-3 text-base-content">
-        {% if tile.kind == "kpi" %}
-        <input name="t{{ tile.tile_id }}_title" value="{{ tile.title }}" maxlength="100" class="input input-sm w-full"
-               placeholder="Title (empty = the value's name)" aria-label="KPI title" title="The words above the number. Leave empty to use the value's name">
-        <input name="t{{ tile.tile_id }}_subtitle" value="{{ tile.subtitle }}" maxlength="120" class="input input-sm w-full"
-               placeholder="Small line under it (optional)" aria-label="KPI note" title="Optional: a small line under the number, e.g. April to date">
-        {% else %}
-        {% include "my_insights/partials/note_editor.html" %}
         {% endif %}
-        <div class="flex justify-end gap-2">
-          <button type="button" class="btn btn-ghost btn-xs" @click="cancel()" title="Close without saving the changes">Cancel</button>
-          <button type="button" class="btn btn-primary btn-xs" @click="htmx.trigger($el.closest('form'), 'layout-changed')" title="Save the text">Save</button>
+        <div data-tile-body {% if edit and tile.kind == "kpi" or edit and tile.kind == "note" %}x-show="!editing"{% endif %} class="card-body min-h-0 min-w-0 flex-1 gap-2 overflow-auto p-4"
+             hx-get="{% url 'my_insights:dashboard_tile' dashboard.dashboard_id tile.tile_id %}"
+             hx-trigger="load, tile-reload" hx-vals="js:{clicks: dashboardClicks()}" hx-swap="innerHTML" hx-target="this" hx-sync="this:replace">
+          <div class="skeleton h-5 w-40"></div>
+          <div class="skeleton min-h-8 w-full flex-1"></div>
         </div>
-      </div>
-      {% endif %}
-      {% endif %}
-      <div data-tile-body {% if edit and tile.kind == "kpi" or edit and tile.kind == "note" %}x-show="!editing"{% endif %} class="card-body min-w-0 gap-2 p-4"
-           hx-get="{% url 'my_insights:dashboard_tile' dashboard.dashboard_id tile.tile_id %}"
-           hx-trigger="load, tile-reload" hx-vals="js:{clicks: dashboardClicks()}" hx-swap="innerHTML" hx-target="this" hx-sync="this:replace">
-        <div class="skeleton h-5 w-40"></div>
-        <div class="skeleton {% if tile.kind == 'kpi' or tile.kind == 'note' %}h-12{% elif tile.height == 'tall' %}h-[30rem]{% else %}h-64{% endif %} w-full"></div>
-      </div>
-    </article>
-    {% endwith %}{% endfor %}
+      </article>
+      {% endwith %}{% endfor %}
+      {% if edit %}<p data-empty class="hidden w-full rounded-box border border-dashed border-base-300 p-4 text-center text-sm text-base-content/60 only:block">Empty row. Drag a block here, or click ＋ Add block.</p>{% endif %}
+    </div>
+  </section>
+  {% endif %}{% endfor %}
+
+  {% if edit %}
+  <div class="flex items-center gap-2">
+    <button type="submit" name="action" value="add_row" class="btn btn-ghost btn-sm border-dashed border-base-300" title="Add an empty row at the bottom of this tab. Then drag blocks into it, or use ＋ Add block.">＋ Add row</button>
+    <span id="layout-busy" class="loading loading-spinner loading-xs htmx-indicator" aria-label="Saving"></span>
   </div>
-  {% if edit %}<span id="layout-busy" class="loading loading-spinner loading-xs htmx-indicator" aria-label="Saving"></span>{% endif %}
-  {% else %}
+  {% elif not tiles %}
   <div class="rounded-box border border-dashed border-base-300 bg-base-100 p-8 text-center text-sm text-base-content/60">
-    No tiles yet.
-    {% if edit %}Click <b>＋ Add tile</b> to put a saved chart, a query's table, a KPI number or a note here.
-    {% else %}<a href="?edit=1" class="link link-primary" title="Add, move, resize or remove tiles">Edit</a> the dashboard to add charts, tables, KPIs and notes.{% endif %}
+    This tab has no blocks yet.
+    <a href="?edit=1&tab={{ tab.tab_id }}" class="link link-primary" title="Add, move, resize or remove blocks">Edit</a> the dashboard to add charts, tables, KPIs, notes and filters.
   </div>
   {% endif %}
 </{% if edit %}form{% else %}div{% endif %}>

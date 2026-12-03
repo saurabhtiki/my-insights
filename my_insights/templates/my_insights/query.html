@@ -1,7 +1,6 @@
 {% extends base_template %}
 {% block title %}{% if chart_saved %}{{ chart_saved.name }}{% elif saved %}{{ saved.name }}{% elif tab == "chart" %}New chart{% else %}New query{% endif %}{% endblock %}
 {% block extra_head %}
-<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
 <script>
   // The builder width the user dragged to last time (before the page draws, so no jump).
@@ -24,7 +23,7 @@
   </div>
 
   {% if tab == "chart" %}{% firstof "Build a chart" as heading %}{% else %}{% firstof "Build a query" as heading %}{% endif %}
-  {% with heading=heading subheading="Drag fields into the boxes on the left, or use + Add. The answer updates as you go." %}
+  {% with heading=heading subheading="Use + Add on each box. The answer updates as you go." %}
     {% include "my_insights/partials/top_bar.html" %}
   {% endwith %}
 
@@ -80,36 +79,12 @@
       init() { if (formulaOpen) this.$nextTick(() => this.$refs.dialog.showModal()); },
     };
   }
-  // ---- drag and drop: a field dropped in a box posts "add_group:Amount" etc. ----
-  function querySubmit(action) {
-    const form = document.getElementById("query-form");
-    if (!form) return;
-    form.querySelector("[name=drop_action]").value = action;
-    htmx.trigger(form, "submit");
-  }
-  htmx.onLoad(function (root) {
-    if (!window.Sortable) return;
-    root.querySelectorAll("[data-field-list]").forEach((list) => Sortable.create(list, {
-      group: { name: "query", pull: "clone", put: false }, sort: false, draggable: "[data-field]",
-    }));
-    root.querySelectorAll("[data-zone]").forEach((zone) => Sortable.create(zone, {
-      group: {
-        name: "query", pull: false,
-        put: (to, from, dragged) => !!dragged.dataset.field && zone.dataset.zone !== "sort"
-          && (zone.dataset.zone === "value" || !dragged.dataset.valuesOnly),
-      },
-      draggable: "[data-item]", handle: "[data-handle]", animation: 150,
-      onAdd: (event) => { const field = event.item.dataset.field; event.item.remove(); querySubmit("add_" + zone.dataset.zone + ":" + field); },
-      onUpdate: () => querySubmit(""),
-    }));
-  });
-
   // ---- keep the builder panel's scroll place when the screen is swapped after a change ----
   if (!window.queryScrollKeeper) {
     window.queryScrollKeeper = true;
     const scrollers = () => {
       const panel = document.getElementById("query-form");
-      return panel ? [panel, panel.querySelector("[data-field-list]")] : [];
+      return panel ? [panel, panel.querySelector("[data-calc-list]")] : [];
     };
     document.body.addEventListener("htmx:beforeSwap", (event) => {
       if (event.detail.target.id === "query-screen") window.queryScroll = scrollers().map((box) => box && box.scrollTop);

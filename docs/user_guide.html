@@ -147,14 +147,15 @@ Saved things (queries, charts, dashboards, rules) stay. Only the data has to com
   <p class="lead">A query is a question to your data, such as "total sales by branch".</p>
   <ol class="steps">
     <li>On the dataset card press <span class="btn">New query</span>.</li>
-    <li>Drag fields into the boxes:
+    <li>Press <span class="btn">+ Add</span> on a box and pick a field (type a few letters to search, e.g. <i>amo</i> → Amount):
       <ul>
         <li><b>Group by</b>: what to split by, e.g. <i>Branch</i>, <i>Month</i>.</li>
-        <li><b>Values</b>: what to count or add up, e.g. <i>Sum of Amount</i>.</li>
+        <li><b>Values</b>: what to count or add up, e.g. <i>Sum of Amount</i>. Pick the measure that fits the field: numbers have Sum, Average, Std Dev, Range, % of Total…; text has Most Common, Longest length…; dates have Earliest, Latest, Range in days…; yes/no has Count Yes and % Yes.</li>
         <li><b>Filters</b>: which rows to keep, e.g. <i>Year is 2026</i>.</li>
         <li><b>Sort</b>: the order, e.g. biggest amount first.</li>
       </ul>
     </li>
+    <li>Use <b>↑ ↓</b> on an item to change its order, e.g. sort by Branch first, then Amount. <b>✕</b> takes it out.</li>
     <li>The table below updates as you go. Click a column header to sort it.</li>
     <li>Need a new column? Add a <b>calculated field</b> with a formula, e.g. <code>Profit = Sales - Cost</code>. You can add it here, or with <b>ƒ Calculated fields</b> on the dataset's card or page. Either way it belongs to the dataset, so every query and check on it can use it.</li>
     <li>Give the query a name and save it.</li>
@@ -178,12 +179,16 @@ Saved things (queries, charts, dashboards, rules) stay. Only the data has to com
   <p class="lead">A dashboard puts several charts, tables and numbers on one page.</p>
   <ol class="steps">
     <li>On the home page press <span class="btn">＋ New dashboard</span>, or use "Add to dashboard" on a chart or query.</li>
-    <li>Press <span class="btn">✎ Edit</span>, then <span class="btn">＋ Add tile</span>. A tile can be a chart, a table, a <b>KPI</b> number (e.g. "Total sales ₹4.2 Cr") or a note.</li>
-    <li>Drag tiles to move them and pull their corner to resize. Press <span class="btn">Done</span>.</li>
-    <li>Use the dashboard filters at the top. They apply to every tile.</li>
-    <li>Click a bar or slice on a chart and the other tiles filter to it. Press <span class="btn">Clear all</span> to undo.</li>
+    <li>Press <span class="btn">✎ Edit</span>, then <span class="btn">＋ Add block</span>. A block can be a chart, a table, a <b>KPI</b> number (e.g. "Total sales ₹4.2 Cr"), a note, a filter, or flags.</li>
+    <li>A table shows a <b>dataset</b> (raw rows, e.g. every sale line) or a <b>query</b> (calculated results, e.g. sales per branch). Use S / M / L, Lines and Columns above it to change how it looks.</li>
+    <li>Blocks sit in <b>rows</b>: 1 to 5 side by side, all the same width. Three blocks in a row are 33% each. Pick each row's height: S, M or L.</li>
+    <li>Drag a block by ⠿ into another row; it takes that row's size. A full row (5 blocks) says no. Move rows with ↑ ↓. Press <span class="btn">Done</span>.</li>
+    <li>Use <b>tabs</b> to split a big dashboard, e.g. "Sales" and "Stock". <span class="btn">＋ Add tab</span>, rename, ← →, Delete tab.</li>
+    <li><b>Common filters</b> (at the top) apply to every tab. A <b>Filter</b> block applies to its own tab only. Both work together.</li>
+    <li>Click a bar or slice on a chart and the other blocks in that tab filter to it. Press <span class="btn">Clear all</span> to undo.</li>
+    <li>The <b>Exceptions &amp; Flags</b> tab shows the open flags of your data, by severity. You can change it or delete it like any tab.</li>
   </ol>
-  <div class="example"><b>Example:</b> click the "Pune" bar and every other tile now shows Pune only.</div>
+  <div class="example"><b>Example:</b> click the "Pune" bar and every other block in the tab now shows Pune only.</div>
 </section>
 
 <section id="export">

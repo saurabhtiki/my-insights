@@ -87,7 +87,7 @@ class ValueItem:
 
     key: str
     column: str  # a column or calculated field; "*" = Count of rows
-    agg: str  # sum | avg | median | count | count_unique | min | max | rows | formula
+    agg: str  # a measures.MEASURES key (sum, avg, count_unique…), rows or formula
     label: str = ""  # the user's own name for it, e.g. "Revenue"
     number_format: str = ""  # "0" / "1" / "2" decimals, "r0" / "r2" with ₹; "" = default
 
@@ -221,11 +221,12 @@ class NoteValue:
 
 @dataclass
 class DashboardTile:
-    """One box on a dashboard. Chart / Table / KPI tiles point at a saved chart or query (by
-    id, not a copy), so editing the chart changes the tile. Holds no data."""
+    """One block on a dashboard. Chart / Table / KPI tiles point at a saved chart or query (by
+    id, not a copy), so editing the chart changes the tile. Holds no data. Where it sits
+    (tab, row) is kept in Dashboard.tabs."""
 
     tile_id: int
-    kind: str  # chart | table | kpi | note
+    kind: str  # chart | table | kpi | note | filter | flag_counts | flag_rows
     chart_id: int | None = None
     query_id: int | None = None  # table and KPI tiles
     value_key: str = ""  # KPI: which value of the query (ValueItem.key)
@@ -235,24 +236,51 @@ class DashboardTile:
     values: list[NoteValue] = field(default_factory=list)  # note: live values in the text
     color: str = ""  # KPI / note: "" (plain) or a TILE_COLORS key, e.g. green
     tone: str = "soft"  # soft (light tint) | strong (full colour)
+    # Before tabs and rows: the tile's own size. Used once, to turn an old dashboard into rows.
     width: str = "half"  # third | half | two_thirds | full
     height: str = "short"  # short | tall
+    source: str = "query"  # table: query (calculated results) | dataset (raw rows)
+    dataset_id: int | None = None  # table from a dataset
+    filter: FilterItem | None = None  # filter block: its one test, for its own tab
+
+
+@dataclass
+class DashboardRow:
+    """1 to 5 blocks side by side, all the same width, all one height (S, M or L)."""
+
+    row_id: int
+    height: str = "M"
+    tile_ids: list[int] = field(default_factory=list)
+
+
+@dataclass
+class DashboardTab:
+    tab_id: int
+    name: str
+    rows: list[DashboardRow] = field(default_factory=list)
 
 
 @dataclass
 class Dashboard:
-    """Tiles in order (the list order is the layout) plus filters for every tile."""
+    """Tiles (blocks), the tabs and rows they sit in, and the common filters for every tab."""
 
     dashboard_id: int
     name: str
     tiles: list[DashboardTile] = field(default_factory=list)
     filters: list[FilterItem] = field(default_factory=list)
     next_tile_id: int = 1
+    tabs: list[DashboardTab] = field(default_factory=list)  # empty = made before tabs
+    next_part_id: int = 1  # tab and row ids
 
     def new_tile_id(self) -> int:
         tile_id = self.next_tile_id
         self.next_tile_id += 1
         return tile_id
+
+    def new_part_id(self) -> int:
+        part_id = self.next_part_id
+        self.next_part_id += 1
+        return part_id
 
     def tile(self, tile_id: int) -> DashboardTile | None:
         return next((tile for tile in self.tiles if tile.tile_id == tile_id), None)

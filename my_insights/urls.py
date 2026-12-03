@@ -94,6 +94,17 @@ urlpatterns = [
         name="dashboard_layout",
     ),
     path("dashboard/<int:dashboard_id>/tiles/add/", dashboard_views.tile_add, name="tile_add"),
+    path("dashboard/<int:dashboard_id>/tabs/", dashboard_views.tab_change, name="dashboard_tab"),
+    path(
+        "dashboard/<int:dashboard_id>/flag-badge/",
+        dashboard_views.flag_badge,
+        name="dashboard_flag_badge",
+    ),
+    path(
+        "dashboard/<int:dashboard_id>/tile/<int:tile_id>/filter/",
+        dashboard_views.tile_filter,
+        name="tile_filter",
+    ),
     path(
         "dashboard/<int:dashboard_id>/tile/<int:tile_id>/",
         dashboard_views.tile_view,

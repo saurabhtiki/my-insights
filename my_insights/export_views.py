@@ -124,9 +124,13 @@ def dashboard_export(request, dashboard_id: int):
         return _problem(request, workspace, message, reverse("my_insights:home"))
     clicks = dash.read_clicks(request.POST.get("clicks", ""))
     with workspace.lock:
+        dash.fix_layout(dashboard)
         fields = dash.dashboard_fields(workspace, dashboard)
         tiles = []
         for tile in dashboard.tiles:
+            if tile.kind in dash.FLAG_KINDS or tile.kind == "filter":
+                tiles.append(_export_block(workspace, dashboard, tile, fields))
+                continue
             view = dash.build_tile(workspace, dashboard, tile, fields, clicks)
             item = {
                 "tile": tile,
@@ -149,6 +153,7 @@ def dashboard_export(request, dashboard_id: int):
                     "cut": len(rows) > HTML_TABLE_ROWS or view.result.truncated,
                 }
             tiles.append(item)
+        tabs = _export_tabs(dashboard, tiles)
         # every filter, as on the page: an empty one is listed as "not used", never hidden
         filters = [
             (exporting.filter_text(item, None, {}), True)
@@ -162,12 +167,59 @@ def dashboard_export(request, dashboard_id: int):
         {
             "dashboard": dashboard,
             "tiles": tiles,
+            "tabs": tabs,
             "filters": filters,
             "clicked": clicked,
             "exported": timezone.localtime(),
             "table_rows_cap": HTML_TABLE_ROWS,
         },
     )
-    logger.info("Dashboard %r exported as HTML (%s tiles)", dashboard.name, len(tiles))
+    logger.info("Dashboard %r exported as HTML (%s blocks)", dashboard.name, len(tiles))
     response = HttpResponse(html, content_type="text/html; charset=utf-8")
     return exporting.attachment(response, exporting.file_name(dashboard.name, "html"))
+
+
+def _export_tabs(dashboard, items: list[dict]) -> list[dict]:
+    """[{name, rows: [{height, items}]}]: every tab, its rows laid out as on the page."""
+    by_id = {item["tile"].tile_id: item for item in items}
+    return [
+        {
+            "name": tab.name,
+            "rows": [
+                {"height": row.height, "items": [by_id[i] for i in row.tile_ids if i in by_id]}
+                for row in tab.rows
+                if any(i in by_id for i in row.tile_ids)
+            ],
+        }
+        for tab in dashboard.tabs
+    ]
+
+
+def _export_block(workspace, dashboard, tile, fields) -> dict:
+    """A Filter block (its test, as text) or a flag block (counts, or up to HTML_TABLE_ROWS
+    open flags) for the HTML file."""
+    from .dashboard_views import _open_flags, flag_counts
+
+    view = dash.TileView(tile)
+    item = {"tile": tile, "view": view}
+    if tile.kind == "filter":
+        ready = tile.filter is not None and dash.filter_ready(tile.filter)
+        item["filter_text"] = (
+            exporting.filter_text(tile.filter, None, {})
+            if ready
+            else "Nothing picked: filters nothing"
+        )
+        return item
+    from . import conf
+
+    if not conf.get("ALLOW_EXCEPTIONS"):
+        view.problem = "Exceptions & Flags is switched off on this server."
+        logger.info("Flag block %s in the HTML file: %s", tile.tile_id, view.problem)
+    elif tile.kind == "flag_counts":
+        item["flag_counts"] = flag_counts(workspace, dashboard)
+    else:
+        flags = _open_flags(workspace, dashboard).select_related("rule").defer("row_data", "extra")
+        flags = list(flags[: HTML_TABLE_ROWS + 1])
+        item["flags"] = flags[:HTML_TABLE_ROWS]
+        item["cut"] = len(flags) > HTML_TABLE_ROWS
+    return item

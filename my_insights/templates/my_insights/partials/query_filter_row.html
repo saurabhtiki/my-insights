@@ -1,11 +1,11 @@
 {% comment %}One filter in the Filters box ("All of these" or "Any one of these"). Needs f, dataset.{% endcomment %}
 {% with key=f.item.key %}
-<li data-item class="flex flex-wrap items-center gap-2 rounded-field bg-base-200 px-2 py-1 text-sm">
+<li class="flex flex-wrap items-center gap-2 rounded-field bg-base-200 px-2 py-1 text-sm">
   <input type="hidden" name="filters" value="{{ key }}">
   <input type="hidden" name="{{ key }}_column" value="{{ f.item.column }}">
   <input type="hidden" name="{{ key }}_value_key" value="{{ f.item.value_key }}">
   {% if f.item.any_of %}<input type="hidden" name="{{ key }}_any" value="1">{% endif %}
-  <span data-handle class="cursor-grab select-none text-base-content/50" title="Drag to change the order">⠿</span>
+  {% include "my_insights/partials/query_move.html" with key=key first=forloop.first last=forloop.last %}
   <span class="min-w-0 truncate font-medium {% if not f.ops %}text-error{% endif %}"
         title="{% if f.item.value_key %}A filter on the total of each group{% else %}{{ f.label }}{% endif %}">{% if f.item.value_key %}Total: {% endif %}{{ f.label }}</span>
   {% if f.ops %}

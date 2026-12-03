@@ -418,13 +418,13 @@ def post(client, dataset, **fields):
 def test_query_page_builds_a_result_step_by_step(client):
     workspace, dataset = upload(client)
     page = client.get(QUERY + f"?dataset={dataset.dataset_id}").content.decode()
-    assert "Group by" in page and "Drag a field here" in page
+    assert "Group by" in page and "Use + Add. Example: Branch" in page
     response = post(client, dataset, action="add_group:Item")
     page = response.content.decode()
     assert 'name="groups"' in page and "3 rows" in page
     key = workspace.query_drafts["tab1"].groups[0].key
     response = post(
-        client, dataset, groups=key, **{f"{key}_column": "Item"}, drop_action="add_value:Amount"
+        client, dataset, groups=key, **{f"{key}_column": "Item"}, action="add_value:Amount"
     )
     page = response.content.decode()
     assert "Sum of Amount" in page and "Total" in page and "450" in page

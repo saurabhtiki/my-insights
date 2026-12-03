@@ -1,0 +1,7 @@
+{% comment %}↑ ↓ buttons that move an item in its box. Needs key, first, last (from forloop).{% endcomment %}
+<span class="join shrink-0">
+  <button type="submit" name="action" value="move_up:{{ key }}" class="btn btn-ghost btn-xs join-item px-1"
+          title="Move up{% if first %} (already first){% endif %}" aria-label="Move up" {% if first %}disabled{% endif %}>↑</button>
+  <button type="submit" name="action" value="move_down:{{ key }}" class="btn btn-ghost btn-xs join-item px-1"
+          title="Move down{% if last %} (already last){% endif %}" aria-label="Move down" {% if last %}disabled{% endif %}>↓</button>
+</span>

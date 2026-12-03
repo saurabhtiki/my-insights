@@ -19,7 +19,7 @@
       <p class="text-xs font-semibold uppercase tracking-widest text-primary">Dashboard</p>
       {% if edit %}
       <form method="post" action="{% url 'my_insights:dashboard_rename' dashboard.dashboard_id %}" class="flex flex-wrap items-center gap-2">
-        {% csrf_token %}
+        {% csrf_token %}<input type="hidden" name="tab" value="{{ tab.tab_id }}">
         <input name="name" value="{{ dashboard.name }}" maxlength="100" aria-label="Dashboard name" required
                class="input input-sm w-72 max-w-full text-base font-semibold {% if rename_problem %}input-error{% endif %}" title="The dashboard's name. Press Enter to save it.">
         <button class="btn btn-ghost btn-sm" title="Save the new name">Rename</button>
@@ -28,21 +28,21 @@
       {% else %}
       <h1 class="truncate text-2xl font-bold tracking-tight">{{ dashboard.name }}</h1>
       {% endif %}
-      <p class="text-sm text-base-content/60">{% if edit %}Drag tiles by ⠿ to move them. Pick each tile's width and height. Changes are kept as you go.{% else %}Click a bar or slice to filter the other tiles. Filters above apply to every tile.{% endif %}</p>
+      <p class="text-sm text-base-content/60">{% if edit %}Rows hold 1 to 5 blocks of equal width. Drag blocks by ⠿, also into another row. Changes are kept as you go.{% else %}Click a bar or slice to filter the other blocks in this tab. Common filters apply to every tab.{% endif %}</p>
     </div>
     <div class="flex shrink-0 flex-wrap items-center gap-2">
       {% if edit %}
-      <button type="button" class="btn btn-sm" onclick="document.getElementById('add-tile-dialog').showModal()"
-              title="Add a chart, table, KPI number or note">＋ Add tile</button>
-      <a href="{% url 'my_insights:dashboard' dashboard.dashboard_id %}" class="btn btn-primary btn-sm" title="Leave Edit mode and see the dashboard">Done</a>
+      <button type="button" class="btn btn-sm" onclick="openAddBlock(0)"
+              title="Add a chart, table, KPI, note or filter in a new row at the bottom of this tab">＋ Add block</button>
+      <a href="{% url 'my_insights:dashboard' dashboard.dashboard_id %}?tab={{ tab.tab_id }}" class="btn btn-primary btn-sm" title="Leave Edit mode and see the dashboard">Done</a>
       {% else %}
       <form method="post" action="{% url 'my_insights:dashboard_export' dashboard.dashboard_id %}" x-data
             @submit="$el.querySelector('[name=clicks]').value = dashboardClicks()">
         {% csrf_token %}<input type="hidden" name="clicks" value="[]">
-        <button class="btn btn-sm" {% if not tiles %}disabled{% endif %}
-                title="Download this dashboard as one HTML file, as it looks now (filters and clicks included). Anyone can open it in a browser; the charts need the internet.">⤓ HTML</button>
+        <button class="btn btn-sm" {% if not has_blocks %}disabled{% endif %}
+                title="Download this dashboard as one HTML file: every tab, as it looks now (filters and clicks included). Anyone can open it in a browser; the charts need the internet.">⤓ HTML</button>
       </form>
-      <a href="?edit=1" class="btn btn-sm" title="Add, move, resize or remove tiles">✎ Edit</a>
+      <a href="?edit=1&tab={{ tab.tab_id }}" class="btn btn-sm" title="Add, move or remove tabs, rows and blocks">✎ Edit</a>
       {% endif %}
     </div>
   </div>
@@ -52,10 +52,11 @@
   {% endif %}
 
   {% include "my_insights/partials/dashboard_filters.html" %}
+  {% include "my_insights/partials/dashboard_tabs.html" %}
 
   {# filters made by clicking a chart: kept in the page only, never saved #}
   <div x-data x-show="$store.dash.chips().length" x-cloak class="flex flex-wrap items-center gap-2" aria-label="Click filters">
-    <span class="text-sm text-base-content/60" title="Made by clicking a chart. They are not saved with the dashboard.">Clicked:</span>
+    <span class="text-sm text-base-content/60" title="Made by clicking a chart in this tab. They filter this tab only and are not saved.">Clicked:</span>
     <template x-for="chip in $store.dash.chips()" :key="chip.tile">
       <span class="badge badge-primary badge-soft gap-1">
         <span x-text="chip.text"></span>
@@ -119,49 +120,14 @@
   }
   document.body.addEventListener("insights-filters-changed", (event) => reloadTiles(event.detail.columns || [], null));
 
-  // Packing: the grid has tiny 4px rows. Tiles are placed one by one, in their order:
-  // each goes to the highest free spot that is not above the tile before it, so moving a
-  // tile after another really puts it there. Starts snap to the width (a ⅓ tile starts at
-  // the left, the middle or the right third) so tiles line up. A short ⅓ tile still fills
-  // the space under another short one next to a tall tile.
-  const PACK_ROW = 4, PACK_GAP = 16, PACK_COLS = 12;
-  // re-placed on the next frame, once per grid (placing changes the grid's own height)
-  const packWaiting = new Set();
-  const packWatcher = new ResizeObserver((entries) => entries.forEach((entry) => {
-    const grid = entry.target.closest("[data-tile-grid]");
-    if (!grid || packWaiting.has(grid)) return;
-    packWaiting.add(grid);
-    requestAnimationFrame(() => { packWaiting.delete(grid); if (grid.isConnected) layoutTiles(grid); });
-  }));
-  function layoutTiles(grid) {
-    const tiles = [...grid.children].filter((tile) => tile.matches("[data-tile]"));
-    tiles.forEach((tile) => { tile.style.gridColumn = ""; tile.style.gridRow = ""; });
-    const spans = tiles.map((tile) => Math.min(PACK_COLS, parseInt(getComputedStyle(tile).gridColumnEnd.replace("span", "")) || PACK_COLS));
-    const skyline = new Array(PACK_COLS).fill(0);  // first free row in each column
-    let floor = 0;  // a tile never goes above the one before it
-    tiles.forEach((tile, index) => {
-      const span = spans[index], step = span % 4 === 0 ? 4 : span;
-      let best = null;
-      for (let start = 0; start + span <= PACK_COLS; start += step) {
-        const row = Math.max(floor, ...skyline.slice(start, start + span));
-        if (!best || row < best.row) best = { start, row };
-      }
-      const rows = Math.ceil((tile.getBoundingClientRect().height + PACK_GAP) / PACK_ROW);
-      tile.style.gridColumn = best.start + 1 + " / span " + span;
-      tile.style.gridRow = best.row + 1 + " / span " + rows;
-      skyline.fill(best.row + rows, best.start, best.start + span);
-      floor = best.row;
-    });
+  // Edit mode: "＋ Add block" for one row (0 = a new row at the bottom of this tab).
+  function openAddBlock(rowId) {
+    document.getElementById("add-row-id").value = rowId;
+    document.getElementById("add-row-where").textContent = rowId
+      ? "It goes at the end of this row; the row's blocks share the width."
+      : "It goes into a new row at the bottom of this tab.";
+    document.getElementById("add-tile-dialog").showModal();
   }
-  function packTiles(grid) {
-    Object.assign(grid.style, { gridAutoRows: PACK_ROW + "px", rowGap: "0" });
-    layoutTiles(grid);
-    grid.querySelectorAll("[data-tile]").forEach((tile) => packWatcher.observe(tile));
-    packWatcher.observe(grid);  // a wider or narrower screen changes the widths
-  }
-  document.body.addEventListener("htmx:beforeSwap", (event) => {
-    if (event.detail.target.id === "dashboard-grid") packWatcher.disconnect();
-  });
 
   // Edit mode: the ✎ editor of a KPI / note tile. Cancel puts the old text back.
   function tileEditor() {
@@ -269,17 +235,38 @@
     };
   }
 
+  // Edit mode: drag blocks by ⠿, inside a row or into another one. A full row (5 blocks)
+  // refuses the drop with a short message. The new places are saved at once.
+  const MAX_BLOCKS = 5;
+  function showLayoutMessage(text) {
+    const box = document.getElementById("layout-message");
+    if (!box) return;
+    box.textContent = text;
+    box.classList.remove("hidden");
+    clearTimeout(box._hide);
+    box._hide = setTimeout(() => box.classList.add("hidden"), 4000);
+  }
   htmx.onLoad(function (root) {
-    root.querySelectorAll("[data-tile-grid]").forEach(packTiles);
-    // Edit mode: drag tiles by their handle; the new order is saved at once.
     if (!window.Sortable) return;
-    root.querySelectorAll("[data-tile-grid][data-edit]").forEach((grid) => Sortable.create(grid, {
+    root.querySelectorAll("form#dashboard-grid [data-row-blocks]").forEach((row) => Sortable.create(row, {
+      group: {
+        name: "blocks",
+        put: (to, from) => {
+          const full = to !== from && to.el.querySelectorAll(":scope > [data-tile]").length >= MAX_BLOCKS;
+          if (full) showLayoutMessage("This row is full (" + MAX_BLOCKS + " blocks). Drop it in another row.");
+          return !full;
+        },
+      },
       draggable: "[data-tile]", handle: "[data-tile-handle]", animation: 150,
       // Sortable's own drag (not the browser's) so the page scrolls near the top / bottom edge
       forceFallback: true, fallbackOnBody: true, scroll: true, bubbleScroll: true, scrollSensitivity: 120, scrollSpeed: 18,
-      ghostClass: "opacity-40",
-      onChange: () => layoutTiles(grid),  // show where the tile will land while dragging
-      onEnd: (event) => { if (event.oldIndex !== event.newIndex) htmx.trigger(grid.closest("form"), "layout-changed"); },
+      ghostClass: "opacity-40", emptyInsertThreshold: 40,
+      onEnd: (event) => {
+        if (event.from === event.to && event.oldIndex === event.newIndex) return;
+        const place = event.item.querySelector("[data-place]");
+        place.value = event.to.dataset.rowId + ":" + event.item.dataset.tile;
+        htmx.trigger(event.to.closest("form"), "layout-changed");
+      },
     }));
   });
 </script>

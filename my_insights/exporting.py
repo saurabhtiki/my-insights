@@ -199,6 +199,9 @@ def excel_number_format(column) -> str:
         return "dd-mm-yyyy hh:mm" if column.kind == "datetime" else "dd-mm-yyyy"
     if column.date_part == "year":
         return "0"
+    if column.number_format.startswith("p"):  # % of Total, % Yes: 12.50% (p2), 13% (p0)
+        decimals = int(column.number_format[-1]) if column.number_format[-1].isdigit() else 2
+        return ("0." + "0" * decimals if decimals else "0") + '"%"'
     if column.number_format:
         return indian_format(int(column.number_format[-1]), column.number_format.startswith("r"))
     if column.is_value and column.kind == "integer":

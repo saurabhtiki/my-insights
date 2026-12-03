@@ -1,5 +1,43 @@
-{% comment %}One tile's content (loaded into its box in dashboard_grid.html). Needs view, tile, dashboard.{% endcomment %}{% load my_insights %}
-{% if tile.kind == "note" %}
+{% comment %}One block's content (loaded into its box in dashboard_grid.html). Needs view, tile, dashboard;
+a Filter block: f (its controls); Flag counts: flag_counts, flag_total; Flagged rows: table.{% endcomment %}{% load my_insights %}
+{% if tile.kind == "filter" %}
+<form hx-post="{% url 'my_insights:tile_filter' dashboard.dashboard_id tile.tile_id %}"
+      hx-trigger="change[!target.closest('[data-hold]')], submit" hx-target="closest [data-tile-body]" hx-swap="innerHTML" hx-sync="this:replace"
+      class="space-y-2" aria-label="Tab filter">
+  {% csrf_token %}
+  <p class="text-xs font-semibold uppercase tracking-wide text-base-content/60"
+     title="Filters only the blocks in this tab. Common filters (above the tabs) filter every tab; both apply together.">⏷ Tab filter</p>
+  {% if f %}
+  <div class="flex flex-wrap items-center gap-2 text-sm">{% include "my_insights/partials/dashboard_filter_row.html" with removable=False %}</div>
+  {% else %}
+  <p class="text-sm text-base-content/60">This filter has no field. Remove the block and add it again.</p>
+  {% endif %}
+  {% if filter_problem %}<p class="text-xs text-error">{{ filter_problem }}</p>{% endif %}
+</form>
+
+{% elif tile.kind == "flag_counts" or tile.kind == "flag_rows" %}
+<div class="flex min-w-0 flex-wrap items-center gap-2">
+  <h2 class="card-title min-w-0 flex-1 truncate text-base" title="Open flags from the rules (Exceptions & Flags) on the data this dashboard uses">
+    ⚑ {% if tile.kind == "flag_counts" %}Open flags{% else %}Flagged rows{% endif %}</h2>
+  {% if not view.problem %}<a href="{% url 'my_insights:flagged' %}" class="btn btn-ghost btn-xs" title="Open every flagged row, to waive or fix them">All flags ↗</a>{% endif %}
+</div>
+{% for text in view.skipped %}<span class="badge badge-warning badge-soft badge-sm cursor-help" title="Flags are worked out by the rules, not by this dashboard's filters">{{ text }}</span>{% endfor %}
+{% if view.problem %}
+<div role="alert" class="alert alert-soft alert-warning items-start text-sm"><span>{{ view.problem }}</span></div>
+{% elif tile.kind == "flag_counts" %}
+<div class="flex flex-wrap items-baseline gap-x-6 gap-y-2" title="Open flags by severity: {{ flag_total }} in all">
+  {% for key, label, count in flag_counts %}
+  <a href="{% url 'my_insights:flagged' %}" class="flex items-baseline gap-2 hover:underline" title="{{ count }} open {{ label|lower }} flag{{ count|pluralize }}">
+    <span class="text-2xl font-bold tabular-nums {% if not count %}text-base-content/40{% elif key == 'high' %}text-error{% elif key == 'medium' %}text-warning{% else %}text-info{% endif %}">{{ count }}</span>
+    <span class="text-sm text-base-content/70">{{ label }}</span>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="min-w-0">{% include "my_insights/partials/dashboard_flag_table.html" %}</div>
+{% endif %}
+
+{% elif tile.kind == "note" %}
 <div class="min-w-0 break-words text-sm leading-relaxed [&_a]:underline {% if tile|tile_strong %}[&_a]:text-inherit{% else %}[&_a]:text-primary{% endif %}">{{ view.note_html }}</div>
 {% if view.skipped %}
 <div class="flex flex-wrap gap-1">
@@ -49,7 +87,7 @@
 <div x-data="insightChart('{{ option_id }}', '{{ view.name|escapejs }}', '{{ click_id }}', {{ tile.tile_id }})"
      @insights-click-cleared.window="unpick($event)"
      @insights-chart-png.window="$event.detail && $event.detail.tile === {{ tile.tile_id }} && downloadPng()"
-     class="{% if tile.height == 'tall' %}h-[30rem]{% else %}h-72{% endif %} w-full min-w-0" role="img"
+     class="{% if row_height == 'S' %}min-h-24{% else %}min-h-48{% endif %} w-full min-w-0 flex-1" role="img"
      aria-label="{{ view.name }}" title="Click a bar, slice or point to filter the other tiles. Click it again to clear."></div>
 
 {% elif tile.kind == "table" %}

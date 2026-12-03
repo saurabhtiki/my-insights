@@ -12,6 +12,11 @@ from tests.test_dashboard_views import HTMX, add, setup, url  # noqa: F401  (set
 NOTE = 4  # the board fixture's note tile (index)
 
 
+@pytest.fixture(autouse=True)
+def _plain_dashboards(no_flags_tab):
+    """New dashboards here get no Exceptions & Flags tab: these tests are about tiles."""
+
+
 def shown(text, **values):
     """render_note with ready values, e.g. shown("[[Avg]]", Avg="₹ 5")."""
     return str(dash.render_note(text, {k: dash.ShownValue(v, name="Q") for k, v in values.items()}))

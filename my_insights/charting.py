@@ -13,6 +13,7 @@ import logging
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+from . import measures
 from .querying import format_value, kind_class
 from .workspace import ChartSpec, QuerySpec, ValueStyle
 
@@ -62,7 +63,7 @@ DEFAULT_SLICES = 10
 MAX_TOP = 500
 MAX_POINTS = 5000
 MAX_SERIES = 20
-ADDITIVE = {"sum", "count", "rows"}  # parts can be added into an "Others" total
+ADDITIVE = measures.ADDITIVE  # parts can be added into an "Others" total
 OTHERS = "Others"
 
 

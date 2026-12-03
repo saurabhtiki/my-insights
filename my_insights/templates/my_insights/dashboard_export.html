@@ -33,12 +33,40 @@ numbers, tables, KPIs and notes are in the file itself.
     {% endif %}
   </header>
 
-  <div class="grid grid-cols-12 items-start gap-4">
-    {% for item in tiles %}{% with tile=item.tile view=item.view %}
-    <article class="card card-border col-span-12 min-w-0 {{ tile|tile_color }}
-                    {% if tile.width == 'third' %}md:col-span-6 lg:col-span-4{% elif tile.width == 'half' %}md:col-span-6{% elif tile.width == 'two_thirds' %}lg:col-span-8{% endif %}">
+  {% for tab in tabs %}
+  <section class="space-y-4" aria-label="{{ tab.name }}">
+    <h2 class="border-b border-base-300 pb-1 text-lg font-semibold">{{ tab.name }}</h2>
+    {% for row in tab.rows %}
+  <div class="flex flex-col items-start gap-4 md:flex-row">
+    {% for item in row.items %}{% with tile=item.tile view=item.view %}
+    <article class="card card-border w-full min-w-0 md:flex-1 md:basis-0 {{ tile|tile_color }}">
       <div class="card-body min-w-0 gap-2 p-4">
-        {% if tile.kind == "note" %}
+        {% if tile.kind == "filter" %}
+        <p class="text-xs font-semibold uppercase tracking-wide text-base-content/60">⏷ Tab filter</p>
+        <p class="text-sm"><b>{{ tile.filter.column }}</b>: {{ item.filter_text }}</p>
+        {% elif tile.kind == "flag_counts" or tile.kind == "flag_rows" %}
+        <h3 class="card-title text-base">⚑ {% if tile.kind == "flag_counts" %}Open flags{% else %}Flagged rows{% endif %}</h3>
+        {% if view.problem %}
+        <div role="alert" class="alert alert-soft alert-warning text-sm"><span>{{ view.problem }}</span></div>
+        {% elif tile.kind == "flag_counts" %}
+        <div class="flex flex-wrap items-baseline gap-x-6 gap-y-2">
+          {% for key, label, count in item.flag_counts %}
+          <span class="flex items-baseline gap-2"><span class="text-2xl font-bold tabular-nums {% if not count %}text-base-content/40{% elif key == 'high' %}text-error{% elif key == 'medium' %}text-warning{% else %}text-info{% endif %}">{{ count }}</span><span class="text-sm">{{ label }}</span></span>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="overflow-x-auto max-h-96">
+          <table class="table table-zebra table-sm table-pin-rows">
+            <thead><tr><th>Severity</th><th>Rule</th><th>Dataset</th><th>Row id</th><th>Reason</th><th>Group</th><th class="text-right">Amount</th></tr></thead>
+            <tbody>
+              {% for flag in item.flags %}<tr><td>{{ flag.rule.get_severity_display }}</td><td>{{ flag.rule.name }}</td><td>{{ flag.dataset_name }}</td><td>{{ flag.row_id }}</td><td>{{ flag.message }}</td><td>{{ flag.group_value }}</td><td class="text-right tabular-nums">{{ flag.amount|default_if_none:"" }}</td></tr>
+              {% empty %}<tr><td colspan="7" class="text-base-content/60">No open flags.</td></tr>{% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if item.cut %}<p class="text-xs text-base-content/60">Showing the first {{ item.flags|length }} open flags.</p>{% endif %}
+        {% endif %}
+        {% elif tile.kind == "note" %}
         <div class="min-w-0 break-words text-sm leading-relaxed [&_a]:underline {% if tile|tile_strong %}[&_a]:text-inherit{% else %}[&_a]:text-primary{% endif %}">{{ view.note_html }}</div>
         {% for text in view.skipped %}<span class="badge {% if tile|tile_strong %}badge-neutral{% else %}badge-warning badge-soft{% endif %} badge-sm">{{ text }}</span>{% endfor %}
         {% else %}
@@ -57,7 +85,7 @@ numbers, tables, KPIs and notes are in the file itself.
         {{ view.click|json_script:item.click_id }}
         {{ item.picked|json_script:item.picked_id }}
         <div x-data="insightChart('{{ item.option_id }}', '{{ view.name|escapejs }}', '{{ item.click_id }}', {{ tile.tile_id }}, '{{ item.picked_id }}')"
-             class="{% if tile.height == 'tall' %}h-[30rem]{% else %}h-72{% endif %} w-full min-w-0" role="img" aria-label="{{ view.name }}"></div>
+             class="{% if row.height == 'L' %}h-[30rem]{% elif row.height == 'S' %}h-32{% else %}h-72{% endif %} w-full min-w-0" role="img" aria-label="{{ view.name }}"></div>
         {% elif tile.kind == "table" %}
         <div x-data="fileTable('{{ view.name|escapejs }}')" class="min-w-0 space-y-2">
         <div class="no-print flex flex-wrap items-center gap-2">
@@ -69,7 +97,7 @@ numbers, tables, KPIs and notes are in the file itself.
           <button type="button" class="btn btn-sm" @click="downloadCsv()"
                   title="Download the rows shown here as a CSV file (opens in Excel). Search first to download only the matching rows.">⤓ CSV</button>
         </div>
-        <div class="overflow-x-auto {% if tile.height == 'tall' %}max-h-[40rem]{% else %}max-h-96{% endif %}">
+        <div class="overflow-x-auto {% if row.height == 'L' %}max-h-[40rem]{% else %}max-h-96{% endif %}">
           <table x-ref="table" class="table table-zebra table-sm table-pin-rows">
             <thead><tr>{% for column in item.columns %}<th class="{% if column.is_value %}text-right{% endif %}">{{ column.label }}</th>{% endfor %}</tr></thead>
             <tbody>
@@ -84,10 +112,12 @@ numbers, tables, KPIs and notes are in the file itself.
         {% endif %}
       </div>
     </article>
-    {% endwith %}{% empty %}
-    <p class="col-span-12 text-sm text-base-content/60">This dashboard has no tiles.</p>
-    {% endfor %}
+    {% endwith %}{% endfor %}
   </div>
+    {% endfor %}
+  </section>
+  {% endfor %}
+  {% if not tiles %}<p class="text-sm text-base-content/60">This dashboard has no blocks.</p>{% endif %}
   <footer class="no-print text-xs text-base-content/50">Made with My Insights.</footer>
 </main>
 {% include "my_insights/partials/chart_script.html" %}
