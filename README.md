@@ -60,7 +60,7 @@ only (DuckDB) and is never saved to disk or the database.
 
 Logging out (Django's `user_logged_out` signal) wipes that user's data.
 
-**Ask AI** writes SQL. It sends the AI service: the picked datasets' names, column names and
+**Ask AI** writes SQL. It sends the AI service: the `@`-mentioned datasets' (or, with no `@`, all datasets') names, column names and
 types, the user's "Notes for AI", the question, the SQL on screen (for a follow-up) and the
 last 5 questions with the AI's answers. Values go only if the user ticks "Send sample rows"
 (`AI_SAMPLE_ROWS` rows, minus columns they leave out). Every SQL query, whether the AI wrote

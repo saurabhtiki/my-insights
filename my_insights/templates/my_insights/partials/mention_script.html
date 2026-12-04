@@ -1,0 +1,109 @@
+{% comment %}The `@` list for AI boxes (phase C). Include once per page, with `mention_data` (names and
+kinds only, never values). A box uses it like this:
+  <div class="relative" x-data="mentionBox()"> <textarea … {% include "my_insights/partials/mention_keys.html" %}></textarea>
+  {% include "my_insights/partials/mention_list.html" %} </div>
+mentionBox('other-id') reads another json_script (the playbook box: the rule's columns).{% endcomment %}
+{{ mention_data|json_script:"mention-data" }}
+<script>
+  document.addEventListener("alpine:init", () => {
+    if (window.insightsMentionBox) return;
+    window.insightsMentionBox = true;
+    const ICONS = { number: "#", integer: "#", text: "Aa", date: "📅", boolean: "✓" };
+    const MAX_ITEMS = 20;
+    const quote = (name) => (/^[\p{L}\p{N}_]+(?:-[\p{L}\p{N}_]+)*$/u.test(name) ? name : '"' + name.replaceAll('"', '""') + '"');
+    const unquote = (text) => text.replace(/^"/, "").replace(/"$/, "").replaceAll('""', '"');
+    const starts = (prev) => !prev || !/[\p{L}\p{N}_@."]/u.test(prev);
+
+    // The mention being typed just before the caret: {at, dataset, field} or null.
+    function typedMention(text) {
+      const at = text.lastIndexOf("@");
+      if (at < 0 || !starts(text[at - 1])) return null;
+      const typed = text.slice(at + 1);
+      let inQuote = false, dot = -1;
+      for (let i = 0; i < typed.length; i++) {
+        const char = typed[i];
+        if (char === '"') inQuote = !inQuote;
+        else if (!inQuote && /\s/.test(char)) return null;
+        else if (!inQuote && char === "." && dot < 0) dot = i;
+      }
+      if (dot < 0) return { at, dataset: unquote(typed), field: null };
+      return { at, dataset: unquote(typed.slice(0, dot)), field: unquote(typed.slice(dot + 1)) };
+    }
+
+    function ranked(entries, typed, label) {
+      const wanted = typed.toLocaleLowerCase();
+      const hits = entries.filter((entry) => label(entry).toLocaleLowerCase().includes(wanted));
+      hits.sort((a, b) => label(b).toLocaleLowerCase().startsWith(wanted) - label(a).toLocaleLowerCase().startsWith(wanted));
+      return hits.slice(0, MAX_ITEMS);
+    }
+
+    Alpine.data("mentionBox", (dataId = "mention-data") => ({
+      open: false,
+      items: [],
+      active: 0,
+      hint: "",
+      groups() {
+        const element = document.getElementById(dataId);
+        return element ? JSON.parse(element.textContent) : [];
+      },
+      look(box) {
+        this.box = box;
+        const mention = typedMention(box.value.slice(0, box.selectionStart));
+        if (!mention) return this.close();
+        this.at = mention.at;
+        const groups = this.groups();
+        const single = groups.length === 1 && groups[0].name === "";  // columns only: @amount
+        if (single || mention.field !== null) {
+          const group = single ? groups[0]
+            : groups.find((each) => each.name.toLocaleLowerCase() === mention.dataset.toLocaleLowerCase());
+          if (!group) return this.close();
+          const prefix = single ? "@" : "@" + quote(group.name) + ".";
+          this.items = ranked(group.fields, single ? mention.dataset : mention.field, (f) => f.name).map((f) => ({
+            label: f.name, insert: prefix + quote(f.name),
+            icon: f.calc ? "ƒ" : ICONS[f.kind] || "·", help: f.calc ? "Calculated field" : f.kind,
+          }));
+          this.hint = single ? "Columns" : "Fields of " + group.name;
+        } else {
+          this.items = ranked(groups, mention.dataset, (g) => g.name).map((g) => ({
+            label: g.name, insert: "@" + quote(g.name), icon: "🗂", help: g.fields.length + " fields",
+          }));
+          this.hint = "Datasets · type . after one for its fields";
+        }
+        // Already typed in full (the only item is what is typed): nothing to pick, so the
+        // list does not stay open over the buttons below the box.
+        const typedToken = box.value.slice(this.at, box.selectionStart).toLocaleLowerCase();
+        if (this.items.length === 1 && this.items[0].insert.toLocaleLowerCase() === typedToken) return this.close();
+        this.active = 0;
+        this.open = this.items.length > 0;
+      },
+      close() { this.open = false; },
+      pick(index) {
+        const item = this.items[index], box = this.box;
+        if (!item || !box) return;
+        const caret = box.selectionStart;
+        const text = item.insert + " ";
+        box.value = box.value.slice(0, this.at) + text + box.value.slice(caret);
+        const end = this.at + text.length;
+        box.setSelectionRange(end, end);
+        box.focus();
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+        this.close();
+      },
+      key(event) {
+        if (!this.open || event.ctrlKey || event.metaKey) return;
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          const step = event.key === "ArrowDown" ? 1 : -1;
+          this.active = (this.active + step + this.items.length) % this.items.length;
+        } else if (event.key === "Enter" || event.key === "Tab") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          this.pick(this.active);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          this.close();
+        }
+      },
+    }));
+  });
+</script>

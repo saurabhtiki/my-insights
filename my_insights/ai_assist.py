@@ -224,6 +224,7 @@ Rules:
 - Chart types: CHARTS. Pick one only if asked for a chart or it clearly helps, else "".
   For a chart, put the label column (e.g. Branch, Month) first and the number columns after it.
 - A follow-up changes your previous SQL: keep what the user did not ask to change.
+- The user may write @dataset or @dataset.field (names with spaces in quotes, e.g. @"sales 2024"."Net Amt") to point at an exact dataset or column. Use exactly those.
 """
 
 
@@ -252,10 +253,11 @@ def describe_tables(workspace, datasets, send_samples: bool = False, hidden=()) 
 
 
 def build_messages(
-    workspace, question: str, datasets, send_samples=False, hidden=(), current_sql=""
+    workspace, question: str, datasets, send_samples=False, hidden=(), current_sql="", exact=""
 ) -> list[dict]:
     """The chat sent to the AI: instructions + datasets + notes, earlier turns, the question
-    (with the SQL on the screen now, so a change typed by hand is not lost)."""
+    (with the SQL on the screen now, so a change typed by hand is not lost). `exact`: the line
+    naming the fields the user @-mentioned."""
     system = (
         INSTRUCTIONS.replace("CHARTS", ", ".join(charting.CHART_TYPES))
         + "\nDatasets:\n"
@@ -268,7 +270,7 @@ def build_messages(
     for earlier_question, earlier_answer in workspace.ai_history:
         messages.append({"role": "user", "content": earlier_question})
         messages.append({"role": "assistant", "content": earlier_answer})
-    text = question
+    text = question + ("\n" + exact if exact else "")
     if current_sql.strip():
         text += f"\n(The SQL on the screen now is:\n{current_sql.strip()}\n)"
     messages.append({"role": "user", "content": text})

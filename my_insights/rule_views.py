@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from django_datatable import CHOICE, DATE, NUMBER, Column, RowsTable, table_response
 
-from . import checks, conf, rules
+from . import checks, conf, mentions, rules
 from .ai_assist import MAX_NOTES, AiError
 from .checks import check_title
 from .models import SEVERITIES, AuditEntry, DatasetKey, Flag, Rule, Task
@@ -149,6 +149,8 @@ def _editor_context(request, workspace, draft: RuleDraft | None, **extra) -> dic
         )
     page = request.POST.get("page") or request.GET.get("page")
     extra.setdefault("check_page", page == "check")
+    with workspace.lock:
+        extra.setdefault("mention_data", mentions.list_data(workspace))
     return page_context(
         request,
         workspace,
@@ -262,17 +264,15 @@ def _result(request, workspace, draft, problem: str = "", status: int = 200):
     return render(request, "my_insights/partials/rule_result.html", context, status=status)
 
 
-def _start_draft(workspace, post) -> tuple[RuleDraft | None, str]:
-    """A new draft from the setup form: (draft, problem)."""
+def _start_draft(workspace, post, mentioned) -> tuple[RuleDraft | None, str]:
+    """A new draft from the setup form: (draft, problem). The main dataset comes first; the
+    other @-mentioned datasets are the ones it may also read."""
     main_id = post.get("main", "")
     main = workspace.datasets.get(int(main_id)) if main_id.isdigit() else None
     if main is None:
         return None, "Pick the main dataset the rule checks."
     names = [main.name]
-    for value in post.getlist("also"):
-        other = workspace.datasets.get(int(value)) if value.isdigit() else None
-        if other is not None and other.name not in names:
-            names.append(other.name)
+    names += [other.name for other in mentioned if other.name not in names]
     draft = rules.new_draft(names)
     draft.send_samples = post.get("samples") == "on"
     draft.hidden_columns = post.getlist("hidden")[:300]
@@ -290,22 +290,38 @@ def rule_ask(request):
         if "notes" in request.POST:
             workspace.ai_notes = request.POST["notes"].strip()[:MAX_NOTES]
         draft = workspace.rule_drafts.get(request.POST.get("draft", ""))
+        resolved = mentions.resolve(workspace, text)
+        # Notes are checked only where they can be fixed (the setup form sends them).
+        notes_problem = (
+            mentions.resolve(workspace, workspace.ai_notes).problem
+            if "notes" in request.POST
+            else ""
+        )
     problem = ""
     if draft is None:
-        draft, problem = _start_draft(workspace, request.POST)
-    if not problem and not text:
+        draft, problem = _start_draft(workspace, request.POST, resolved.datasets)
+    # A refinement may bring in another dataset: kept only once the AI has answered.
+    names = draft.dataset_names if draft else []
+    names = names + [d.name for d in resolved.datasets if d.name not in names]
+    if not problem and resolved.problems:
+        problem = f"Fix the @ name: {resolved.problem}"
+    elif not problem and notes_problem:
+        problem = f"Fix the @ name in the notes: {notes_problem}"
+    elif not problem and not text:
         problem = "Describe the exception, e.g. Sale price more than 15% below the item's 3-month average."
     elif not problem and len(text) > MAX_PROMPT:
         problem = f"Keep it under {MAX_PROMPT:,} characters."
     if problem:
         return _result(request, workspace, draft, problem, status=200)
-    datasets = rules.find_datasets(workspace, draft.dataset_names)
+    datasets = rules.find_datasets(workspace, names)
     # A check refined by the AI becomes an SQL rule, but only once the AI sends new SQL:
     # a failure or a question back leaves it as its form.
     kept_form = (draft.check_kind, draft.check_form)
     rules.leave_form(draft)
     try:
-        rules.ask(workspace, draft, text, datasets)  # no lock: the AI may take a while
+        exact = mentions.exact_line(resolved.fields)
+        rules.ask(workspace, draft, text, datasets, exact)  # no lock: the AI may take a while
+        draft.dataset_names = names
     except AiError as error:
         logger.info("Rule not drafted: %s", error)
         problem = str(error)

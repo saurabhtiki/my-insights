@@ -68,6 +68,7 @@ SQL rules:
 - Numbers the user may want to change (months, percentages, limits) go in "settings" and are used in the SQL
   as $name, e.g. "Price" < avg_price * (1 - $pct / 100). Date windows: to_months($months), to_days($days).
 - A follow-up message changes your previous rule: keep everything the user did not ask to change.
+- The user may write @dataset or @dataset.field (names with spaces in quotes, e.g. @"sales 2024"."Net Amt") to point at an exact dataset or column. Use exactly those.
 """
 
 
@@ -215,7 +216,7 @@ def describe(workspace, datasets, send_samples: bool, hidden: list[str]) -> str:
     return "\n".join(lines)
 
 
-def build_messages(workspace, draft: RuleDraft, text: str, datasets) -> list[dict]:
+def build_messages(workspace, draft: RuleDraft, text: str, datasets, exact: str = "") -> list[dict]:
     system = (
         INSTRUCTIONS
         + "\nDatasets:\n"
@@ -228,7 +229,7 @@ def build_messages(workspace, draft: RuleDraft, text: str, datasets) -> list[dic
     for earlier, answer in draft.history:
         messages.append({"role": "user", "content": earlier})
         messages.append({"role": "assistant", "content": answer})
-    messages.append({"role": "user", "content": text})
+    messages.append({"role": "user", "content": text + ("\n" + exact if exact else "")})
     return messages
 
 
@@ -290,13 +291,13 @@ def apply_answer(draft: RuleDraft, answer: dict, datasets) -> None:
     draft.question = ""
 
 
-def ask(workspace, draft: RuleDraft, text: str, datasets) -> None:
+def ask(workspace, draft: RuleDraft, text: str, datasets, exact: str = "") -> None:
     """Send the request (or a refinement) to the AI and fill the draft. Raises AiError.
     Call WITHOUT holding the workspace lock: the AI may take a while."""
     settings = workspace.ai_settings
     if settings is None:
         raise AiError("Save the AI service's address, key and model first (on the Ask AI page).")
-    messages = build_messages(workspace, draft, text, datasets)
+    messages = build_messages(workspace, draft, text, datasets, exact)
     answer = ai_assist.parse_answer(ai_assist.ask(settings, messages))
     apply_answer(draft, answer, datasets)
     draft.history.append((text, json.dumps(answer, ensure_ascii=False)))

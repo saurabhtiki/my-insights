@@ -218,11 +218,14 @@ Saved things (queries, charts, dashboards, rules) stay. Only the data has to com
   <p class="lead">Describe what you want in plain words and the AI writes the query.</p>
   <ol class="steps">
     <li>Press <span class="btn">✨ Ask AI</span>. The first time, fill in your AI service address, key and model, then save. The key is kept for this session only.</li>
-    <li>Type your question, e.g. <i>"Monthly sales by branch for this financial year, as a line chart"</i>.</li>
+    <li>Type your question, e.g. <i>"Monthly sales by branch for this financial year, as a line chart"</i>.
+      Type <code>@</code> to point at a dataset or field from a list: <i>"Total <code>@sales.Amount</code> by <code>@sales.Branch</code>"</i>.
+      The AI then reads only the datasets you mention (none = all). A typo, e.g. <code>@sales.Amout</code>, is caught before sending ("Did you mean @sales.Amount?").</li>
     <li>Check the SQL, its plain explanation and the result. Nothing runs without you seeing it.</li>
     <li>Ask follow-ups, e.g. <i>"only Pune"</i> or <i>"add average also"</i>. The AI remembers your last 5 questions.</li>
   </ol>
-  <div class="tip"><b>Tip:</b> use <b>Notes for AI</b> to teach it your words, e.g. <code>Sale value = "Net Amt"</code>.</div>
+  <div class="tip"><b>Tip:</b> use <b>Notes for AI</b> to teach it your words, e.g. <code>Sale value = @sales."Net Amt"</code>. Names with spaces go in quotes; the @ list adds them for you.</div>
+  <div class="tip"><b>@ works in every AI box:</b> follow-ups on the SQL screen (<i>"also show <code>@targets.Target</code>"</i> adds that dataset), a new rule (mention other data, e.g. <code>@price_list.Rate</code>) and the playbook (<code>@amount</code>).</div>
   <div class="tip"><b>Privacy:</b> the AI sees only column names and types, not your data. Sending 5 sample rows is a tick box you choose.</div>
 </section>
 

@@ -126,15 +126,13 @@ def test_sample_rows_only_when_ticked_without_hidden_columns(ready, fake):
     assert "X-77" not in json.dumps(fake.sent())
 
 
-def test_only_ticked_datasets_are_described(ready, fake):
-    workspace = workspace_of(ready)
+def test_only_mentioned_datasets_are_described(ready, fake):
     ready.post(
         reverse("my_insights:upload"),
         {"files": [SimpleUploadedFile("staff.csv", csv_bytes("Name,Dept", "A,IT"), "text/csv")]},
         headers=HTMX,
     )
-    sales_id = next(d.dataset_id for d in workspace.datasets.values() if d.name == "sales")
-    ask(ready, tables=[str(sales_id)])
+    ask(ready, "total by branch of @sales")
     text = json.dumps(fake.sent())
     assert "sales" in text and "staff" not in text
 

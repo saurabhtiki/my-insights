@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from django_datatable import CHOICE, DATE, NUMBER, Column, RowsTable, table_response
 
-from . import playbook, rules
+from . import mentions, playbook, rules
 from .ai_assist import AiError
 from .models import AuditEntry, Flag, PlaybookAction, Rule, Task, TaskItem
 from .playbook import PlaybookError
@@ -52,6 +52,7 @@ def playbook_context(rule: Rule, workspace, steps=None, **extra) -> dict:
         "steps_saved": [playbook.describe(action) for action in actions],
         "playbook_form": steps if steps is not None else playbook.to_form(actions),
         "playbook_columns": playbook.columns_of(rule),
+        "playbook_mentions": mentions.column_data(playbook.columns_of(rule)),
         "playbook_ops": playbook.OPS,
         "groupings": PlaybookAction.GROUPINGS,
         "assignees": assignee_names(),
@@ -84,6 +85,8 @@ def playbook_ask(request, rule_id: int):
         )
     elif len(text) > playbook.MAX_ASK:
         problem = f"Keep it under {playbook.MAX_ASK:,} characters."
+    elif mention_problem := mentions.check_columns(text, playbook.columns_of(rule)):
+        problem = f"Fix the @ name: {mention_problem}"
     else:
         try:
             steps = playbook.ask(workspace, rule, text)

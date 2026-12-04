@@ -38,19 +38,18 @@
           </select>
         </label>
         {% if datasets|length > 1 %}
-        <fieldset class="text-sm">
-          <legend class="label text-sm" title="Other data the check may look things up in, e.g. a price list">Also use <span class="text-base-content/50">(optional)</span></legend>
-          <div class="flex flex-wrap gap-3">
-          {% for dataset in datasets %}<label class="label cursor-pointer gap-1"><input type="checkbox" name="also" value="{{ dataset.dataset_id }}" class="checkbox checkbox-xs">{{ dataset.name }}</label>{% endfor %}
-          </div>
-        </fieldset>
+        <p class="self-end text-xs text-base-content/60" title="Mention other data in the text below, e.g. @price_list.Rate. The AI may read the main dataset plus every dataset you mention.">Need other data, e.g. a price list? Mention it with @ below: <code>@price_list.Rate</code></p>
         {% endif %}
       </div>
       <label class="form-control block">
         <span class="label text-sm">Notes for AI <span class="text-base-content/50">(optional, kept for this session)</span></span>
-        <textarea name="notes" rows="2" maxlength="{{ max_notes }}" class="textarea textarea-sm w-full"
-                  placeholder="Selling price = &quot;net_price&quot; column&#10;Leave out returns (Type = R)"
-                  title="Your words for columns, and anything the AI should know. Names only: don't paste data here.">{{ ai_notes }}</textarea>
+        <div class="relative" x-data="mentionBox()">
+          <textarea name="notes" rows="2" maxlength="{{ max_notes }}" class="textarea textarea-sm w-full"
+                    placeholder="Selling price = @sales.net_price&#10;Leave out returns (Type = R)"
+                    title="Your words for columns, and anything the AI should know. Type @ to pick a dataset or field. Names only: don't paste data here."
+                    {% include "my_insights/partials/mention_keys.html" %}>{{ ai_notes }}</textarea>
+          {% include "my_insights/partials/mention_list.html" %}
+        </div>
       </label>
       <div class="rounded-box bg-base-200 p-3 text-sm">
         <label class="label cursor-pointer gap-2">
@@ -67,11 +66,15 @@
         </div>
       </div>
       <label class="form-control block">
-        <span class="label text-sm">The exception</span>
-        <textarea name="text" rows="3" required maxlength="{{ max_prompt }}" class="textarea w-full"
-                  placeholder="e.g. Flag sales where the selling price is more than 15% below the average selling price of the same item over the previous 3 months"
-                  title="What looks wrong, in plain words. Ctrl+Enter sends it."
-                  @keydown.ctrl.enter.prevent="$el.form.requestSubmit()"></textarea>
+        <span class="label text-sm">The exception <span class="text-base-content/50">(type @ for a dataset or field)</span></span>
+        <div class="relative" x-data="mentionBox()">
+          <textarea name="text" rows="3" required maxlength="{{ max_prompt }}" class="textarea w-full"
+                    placeholder="e.g. Flag sales where @sales.Price is more than 15% below the average price of the same item over the previous 3 months"
+                    title="What looks wrong, in plain words. Type @ to point at a dataset or field; another dataset you mention is read too. Ctrl+Enter sends it."
+                    @keydown.ctrl.enter.prevent="$el.form.requestSubmit()"
+                    {% include "my_insights/partials/mention_keys.html" %}></textarea>
+          {% include "my_insights/partials/mention_list.html" %}
+        </div>
       </label>
       <div class="flex flex-wrap items-center gap-3">
         <button class="btn btn-primary" title="The AI writes the check, then it runs on your loaded data (nothing is saved yet)"{% if not ai_ready %} disabled{% endif %}>
@@ -86,4 +89,5 @@
   {% include "my_insights/partials/rule_result.html" %}
   {% include "my_insights/partials/idle_watch.html" %}
 </div>
+{% include "my_insights/partials/mention_script.html" %}
 {% endblock %}

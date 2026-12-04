@@ -92,10 +92,14 @@
         {% if draft.check_kind %}<p class="text-xs text-base-content/60">Refining with the AI turns this into a plain SQL rule: it will no longer open as a form.</p>{% endif %}
         <label class="form-control block">
           <span class="label text-sm">{% if draft.question %}Your answer{% else %}Change it <span class="text-base-content/50">(optional)</span>{% endif %}</span>
-          <textarea name="text" rows="2" maxlength="{{ max_prompt }}" class="textarea textarea-sm w-full" required
-                    placeholder="e.g. Ignore invoices below 1,000"
-                    title="Tell the AI what to change. It keeps the rest. Ctrl+Enter sends it."
-                    @keydown.ctrl.enter.prevent="$el.form.requestSubmit()"></textarea>
+          <div class="relative" x-data="mentionBox()">
+            <textarea name="text" rows="2" maxlength="{{ max_prompt }}" class="textarea textarea-sm w-full" required
+                      placeholder="e.g. Ignore invoices where @sales.Amount is below 1,000"
+                      title="Tell the AI what to change. It keeps the rest. Type @ to point at a dataset or field; a new dataset you mention is read too. Ctrl+Enter sends it."
+                      @keydown.ctrl.enter.prevent="$el.form.requestSubmit()"
+                      {% include "my_insights/partials/mention_keys.html" %}></textarea>
+            {% include "my_insights/partials/mention_list.html" %}
+          </div>
         </label>
         <div><button class="btn btn-sm btn-secondary btn-soft" title="Send to the AI; the check runs again"{% if not ai_ready %} disabled{% endif %}><span class="loading loading-spinner loading-xs htmx-indicator"></span>✨ {% if draft.question %}Answer{% else %}Refine{% endif %}</button></div>
       </form>

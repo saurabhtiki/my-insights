@@ -12,7 +12,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
-from . import ai_assist, conf
+from . import ai_assist, conf, mentions
 from .ai_assist import MAX_NOTES, MAX_QUESTION, AiError, AiQuestion, AiSettings
 from .views import home_after_expiry, page_context
 from .workspace import current_workspace
@@ -44,6 +44,7 @@ def _ai_context(workspace, **extra) -> dict:
         "max_notes": MAX_NOTES,
         "sample_rows": conf.get("AI_SAMPLE_ROWS"),
         "ai_samples": workspace.ai_samples,
+        "mention_data": mentions.list_data(workspace),
         **extra,
     }
 
@@ -55,8 +56,14 @@ def ai_page(request):
         return response
     with workspace.lock:
         hint = _hint(request.GET, workspace)
+        # Coming from a dataset: the question starts by pointing at it.
+        question = mentions.token(workspace.datasets[hint].name) + " " if hint else ""
         context = page_context(
-            request, workspace, False, step="query", **_ai_context(workspace, hint=hint, question="")
+            request,
+            workspace,
+            False,
+            step="query",
+            **_ai_context(workspace, hint=hint, question=question),
         )
     return render(request, "my_insights/ai.html", context)
 
@@ -147,21 +154,13 @@ def _hint(params, workspace) -> int | None:
     return int(value) if value.isdigit() and int(value) in workspace.datasets else None
 
 
-def _picked_datasets(request, workspace, hint) -> list:
-    """The datasets the AI is told about: the ticked ones (AI page), the SQL's own tables
-    (a follow-up from the query screen), else the hint, else all of them."""
-    if request.POST.get("from") == "query":  # only the SQL's own tables: nothing else is sent
-        tables = _posted_tables(request.POST.get("tables"), workspace)
-        picked = [workspace.datasets[i] for i in dict.fromkeys(tables.values())]
-        if picked:
-            return picked
-    ids = [int(v) for v in request.POST.getlist("tables") if v.isdigit()]
-    picked = [workspace.datasets[i] for i in dict.fromkeys(ids) if i in workspace.datasets]
-    if picked:
-        return picked
-    if hint:
-        return [workspace.datasets[hint]]
-    return list(workspace.datasets.values())
+def _picked_datasets(workspace, mentioned: list, sql_tables: dict) -> list:
+    """The datasets the AI is told about. A follow-up from the query screen: the SQL's own
+    tables plus any newly mentioned dataset. The AI page: the mentioned ones, else all."""
+    if sql_tables:
+        picked = [workspace.datasets[i] for i in dict.fromkeys(sql_tables.values())]
+        return picked + [dataset for dataset in mentioned if dataset not in picked]
+    return mentioned or list(workspace.datasets.values())
 
 
 def _posted_tables(text: str, workspace) -> dict:
@@ -199,14 +198,26 @@ def ai_draft(request):
             query_id = int(request.POST["query_id"])
         settings = workspace.ai_settings
         problem = ""
-        if settings is None:
+        # The raw text: quoted names may hold two spaces in a row.
+        resolved = mentions.resolve(workspace, request.POST.get("question", ""))
+        # Notes are checked only where they can be fixed (the AI page sends them).
+        notes_problem = (
+            mentions.resolve(workspace, workspace.ai_notes).problem
+            if "notes" in request.POST
+            else ""
+        )
+        if resolved.problems:
+            problem = f"Fix the @ name in the question: {resolved.problem}"
+        elif notes_problem:
+            problem = f"Fix the @ name in Notes for AI: {notes_problem}"
+        elif settings is None:
             problem = "Save the AI service's address, key and model first (Step 1)."
         elif not question:
             problem = "Type a question, e.g. Total sales by branch for this financial year."
         elif len(question) > MAX_QUESTION:
             problem = f"Keep the question under {MAX_QUESTION:,} characters."
         else:
-            datasets = _picked_datasets(request, workspace, hint)
+            datasets = _picked_datasets(workspace, resolved.datasets, old_tables)
             messages = ai_assist.build_messages(
                 workspace,
                 question,
@@ -214,6 +225,7 @@ def ai_draft(request):
                 send_samples,
                 hidden,
                 request.POST.get("sql", "") if from_query else "",
+                mentions.exact_line(resolved.fields),
             )
     if not problem:
         try:
@@ -243,7 +255,6 @@ def ai_draft(request):
             problem=problem,
             ai_problem=problem,
             datasets=list(workspace.datasets.values()),
-            picked=[int(v) for v in request.POST.getlist("tables") if v.isdigit()],
         )
     template = (
         "my_insights/partials/ai_sql_followup.html"

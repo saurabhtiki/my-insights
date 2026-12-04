@@ -24,6 +24,7 @@
 </div>
 
 {% include "my_insights/partials/chart_script.html" %}
+{% if ai_on %}{% include "my_insights/partials/mention_script.html" %}{% endif %}
 <script>
   function sqlScreen() {
     return {

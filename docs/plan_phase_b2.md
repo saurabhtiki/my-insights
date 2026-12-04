@@ -1,6 +1,6 @@
 # Plan: Phase B2, Cards, multi-row cards, notes with `{Sum of Amount}`
 
-Status: **built (2026-12-03)**: 20 tests in `tests/test_phase_b2.py`, 923 in all; `/code-review` done and fixed. Not yet checked in a browser.
+Status: **done (2026-12-03)**: 20 tests in `tests/test_phase_b2.py`, 923 in all; `/code-review` done and fixed; checked in the browser (2026-12-03, again 2026-12-04).
 Earlier plans: B1 in `plan_phase_b1.md`, Phase A in `plan_phase_a.md`, phases 13b–14 in `plan_phase13_14.md`.
 
 Build order: A (done) → B1 (done) → **B2** (this) → C Ask AI with `@` → D Upload reuses transform-data.
@@ -153,3 +153,9 @@ Removed: NoteValue, kind "kpi" (value_key stays: a card from a saved query needs
 - **Common filters**: only Edit mode adds or removes them (+ Add filter, ✕, Remove all). On the dashboard people change the values only; with no filters there is no bar.
 - **Row height in Edit mode**: a block's body now has the row's height (S / M / L), so a change shows at once.
 - **Colour**: moved into the ✎ box (saved with its Save; Cancel puts it back). The 🎨 menu is gone: its picks were never saved.
+
+## Browser check again (2026-12-04)
+All fine: card (field → measure, ₹ format, "Only rows where", hover number), multi-row card (group, 2 numbers, 3 lines,
+"there are more"), note with ＋ Insert value and a ⚠ typo, line clicks, common filters, tab Filter block,
+"Not filtered by Status (no such field)", ✎ title and colour, row height, ⤓ HTML, phone width. Numbers matched the CSV.
+- Small, left as is: on an S row, a card with a "Not filtered by …" badge is 14 px taller than the row, so it scrolls a little.

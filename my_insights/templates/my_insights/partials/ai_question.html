@@ -6,17 +6,15 @@
     {% if done %}<div role="status" class="alert alert-soft alert-success py-2 text-sm">{{ done }}</div>{% endif %}
     {% if problem %}<div role="alert" class="alert alert-soft alert-error py-2 text-sm">{{ problem }}</div>{% endif %}
     <input type="hidden" name="dataset" value="{{ hint|default_if_none:'' }}">
-    <fieldset class="text-sm">
-      <legend class="label text-sm" title="The datasets the AI may read. None ticked = all of them.">Datasets for the AI <span class="text-base-content/50">(none ticked = all)</span></legend>
-      <div class="flex flex-wrap gap-3">
-        {% for dataset in datasets %}<label class="label cursor-pointer gap-1"><input type="checkbox" name="tables" value="{{ dataset.dataset_id }}" class="checkbox checkbox-xs"{% if dataset.dataset_id == hint or dataset.dataset_id in picked %} checked{% endif %}>{{ dataset.name }}</label>{% endfor %}
-      </div>
-    </fieldset>
     <label class="form-control block">
       <span class="label text-sm">Notes for AI <span class="text-base-content/50">(optional, kept for this session)</span></span>
-      <textarea name="notes" rows="2" maxlength="{{ max_notes }}" class="textarea textarea-sm w-full"
-                placeholder="Item code = &quot;Item no&quot; column&#10;Sale value = &quot;Net Amt&quot;"
-                title="Your words for fields, so the AI picks the right column. Sent with every question until you change it. Names only: don't paste data here.">{{ ai_notes }}</textarea>
+      <div class="relative" x-data="mentionBox()">
+        <textarea name="notes" rows="2" maxlength="{{ max_notes }}" class="textarea textarea-sm w-full"
+                  placeholder="Item code = @sales.&quot;Item no&quot;&#10;Sale value = @sales.&quot;Net Amt&quot;"
+                  title="Your words for fields, so the AI picks the right column. Type @ to pick a dataset or field. Sent with every question until you change it. Names only: don't paste data here."
+                  {% include "my_insights/partials/mention_keys.html" %}>{{ ai_notes }}</textarea>
+        {% include "my_insights/partials/mention_list.html" %}
+      </div>
     </label>
     <div class="rounded-box bg-base-200 p-3 text-sm" x-data="{ samples: {{ ai_samples.0|yesno:'true,false' }} }">
       <label class="label cursor-pointer gap-2">
@@ -33,11 +31,15 @@
       </div>
     </div>
     <label class="form-control block">
-      <span class="label text-sm">Question</span>
-      <textarea name="question" rows="3" required maxlength="{{ max_question }}" class="textarea w-full"
-                placeholder="e.g. Monthly sales by branch for this financial year, as a line chart"
-                title="Ask in plain words: what to add up or count, per what, for which dates. Ctrl+Enter sends it."
-                @keydown.ctrl.enter.prevent="$el.form.requestSubmit()">{{ question }}</textarea>
+      <span class="label text-sm">Question <span class="text-base-content/50" title="Type @ to point at a dataset (@sales) or a field (@sales.Amount). The AI then reads only the datasets you mention. No @ = all datasets.">(type @ for a dataset or field)</span></span>
+      <div class="relative" x-data="mentionBox()">
+        <textarea name="question" rows="3" required maxlength="{{ max_question }}" class="textarea w-full"
+                  placeholder="e.g. Monthly @sales.Amount by @sales.Branch for this financial year, as a line chart"
+                  title="Ask in plain words: what to add up or count, per what, for which dates. Type @ to pick a dataset or field: the AI reads only the datasets you mention (none = all). Ctrl+Enter sends it."
+                  @keydown.ctrl.enter.prevent="$el.form.requestSubmit()"
+                  {% include "my_insights/partials/mention_keys.html" %}>{{ question }}</textarea>
+        {% include "my_insights/partials/mention_list.html" %}
+      </div>
     </label>
     {% if ai_history %}
     <div class="rounded-box bg-base-200 p-3 text-sm">

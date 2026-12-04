@@ -1,5 +1,6 @@
 <div id="playbook-editor" class="space-y-3" x-data="miPlaybook('playbook-data', '{{ mode|default:'' }}', {{ ai_ready|yesno:'true,false' }})">
   {{ playbook_form|json_script:"playbook-data" }}
+  {{ playbook_mentions|json_script:"playbook-mentions" }}
   {% if note %}<div role="status" class="alert alert-soft alert-info py-2 text-sm">{{ note }}</div>{% endif %}
   <div role="tablist" class="tabs tabs-box tabs-sm w-fit" aria-label="How to set up the playbook">
     <button type="button" role="tab" class="tab" :class="mode === 'ai' && 'tab-active'" @click="mode = 'ai'"
@@ -14,8 +15,13 @@
     {% if not ai_ready %}<div role="alert" class="alert alert-soft alert-warning py-2 text-sm"><span>Save the AI service first (on the Ask AI page of a query), or use <b>Without AI</b>.</span></div>{% endif %}
     <label class="block">
       <span class="label text-sm">Describe what to do with the flagged rows</span>
-      <textarea name="text" rows="3" maxlength="{{ max_ask }}" class="textarea w-full"
-                placeholder="e.g. If amount is above 100000: one Investigate task per customer for Sales Head, approval needed. Otherwise one Review task for all rows for Sales Finance, due in 3 days.">{{ ask_text }}</textarea>
+      <div class="relative" x-data="mentionBox('playbook-mentions')">
+        <textarea name="text" rows="3" maxlength="{{ max_ask }}" class="textarea w-full"
+                  placeholder="e.g. If @amount is above 100000: one Investigate task per customer for Sales Head, approval needed. Otherwise one Review task for all rows for Sales Finance, due in 3 days."
+                  title="Plain words. Type @ to pick a column of the flagged rows, e.g. @amount."
+                  {% include "my_insights/partials/mention_keys.html" %}>{{ ask_text }}</textarea>
+        {% include "my_insights/partials/mention_list.html" %}
+      </div>
     </label>
     {% if ask_problem %}<div role="alert" class="alert alert-soft alert-error py-2 text-sm">{{ ask_problem }}</div>{% endif %}
     <div class="flex items-center gap-2">

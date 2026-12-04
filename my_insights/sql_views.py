@@ -17,7 +17,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
-from . import chart_views, charting, conf, query_dataset, querying, sql_check, sql_query
+from . import chart_views, charting, conf, mentions, query_dataset, querying, sql_check, sql_query
 from .ai_assist import MAX_QUESTION
 from .query_views import (
     KEY_PATTERN,
@@ -284,6 +284,10 @@ def query_sql(request):
             dirty=dirty,
             ai_draft=ai_draft,
             ai_on=conf.get("ALLOW_AI"),
+            # the list's names sit in the full page only (an HTMX re-run doesn't redraw them)
+            mention_data=mentions.list_data(workspace)
+            if conf.get("ALLOW_AI") and not is_htmx
+            else [],
             max_question=MAX_QUESTION,
             run_seconds=conf.get("QUERY_RUN_SECONDS"),
         )
