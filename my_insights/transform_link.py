@@ -109,8 +109,10 @@ def take_tables(request, recipe: dict, tables: dict, context: dict) -> str:
         *([f"Loaded from Transform Data: {names_and_rows(added)}."] if added else []),
         *(
             [
-                f"Updated from Transform Data: {names_and_rows(updated)}. "
-                "Queries, charts and dashboards now use the new data."
+                (
+                    f"Updated from Transform Data: {names_and_rows(updated)}. "
+                    "Queries, charts and dashboards now use the new data."
+                )
             ]
             if updated
             else []
