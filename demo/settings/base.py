@@ -23,6 +23,7 @@ INSTALLED_APPS = [
     "django.contrib.humanize",
     "django_datatable",
     "my_insights",
+    "transform_data",  # "Upload & transform" (my-insights[transform])
     "demo",
 ]
 
@@ -83,6 +84,15 @@ MY_INSIGHTS = {
     "MAX_ROWS": 500_000,
     "SESSION_MEMORY_MB": 150,
     "TOTAL_MEMORY_MB": 350,
+}
+
+# Transform Data ("Upload & transform"). It keeps its tables in this process's memory, so the
+# server must run as one process. Its loader (data-core) gets My Insights' file limits and its
+# own memory budget: both budgets together (350 + 150 MB) must fit the server's RAM.
+TRANSFORM_DATA = {"BASE_TEMPLATE": "base.html"}
+DATA_CORE = {key: MY_INSIGHTS[key] for key in ("MAX_FILE_MB", "MAX_ROWS")} | {
+    "SESSION_MEMORY_MB": 100,
+    "TOTAL_MEMORY_MB": 150,
 }
 
 LOGGING = {

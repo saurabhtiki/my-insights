@@ -1,0 +1,55 @@
+{% comment %}
+The filter panel, left of the open tab's blocks (Phase C2): the common filters (every tab),
+then this tab's own filters (Filter blocks; their rows are not drawn in the grid). « folds it
+away (remembered per dashboard in this browser). z-20 keeps its value lists above
+the blocks when they stick out of the panel. On a phone it opens with the Filters button
+in dashboard.html, above the blocks. Needs dashboard, tab, edit, filter_rows, filter_fields,
+tab_filters, and filterPanel() (dashboard.html).
+{% endcomment %}
+<aside id="filter-panel" class="relative z-20 w-full shrink-0 space-y-3 lg:sticky lg:top-4 lg:w-72"
+       x-show="shown" aria-label="Filters">
+  <div class="card card-border bg-base-100">
+    <div class="card-body gap-4 p-3">
+      <div class="flex items-center gap-2">
+        <h2 class="card-title flex-1 text-base" title="Filters change the numbers in the blocks. Common filters apply to every tab; this tab's filters only to this tab.">⏷ Filters</h2>
+        <button type="button" class="btn btn-ghost btn-xs btn-square" x-show="wide" @click="fold(true)"
+                title="Fold the filter panel away, so the blocks get the full width" aria-label="Fold the filter panel">«</button>
+        <button type="button" class="btn btn-ghost btn-xs btn-square" x-show="!wide" @click="openSmall = false"
+                title="Close the filters" aria-label="Close the filters">✕</button>
+      </div>
+
+      {% include "my_insights/partials/dashboard_filters.html" %}
+
+      <section class="space-y-2" aria-label="This tab's filters">
+        <h3 class="text-sm font-semibold" title="Filters for the blocks in this tab only. They work together with the common filters.">{{ tab.name }}: this tab's filters</h3>
+        {% if tab_filters %}
+        <ul class="space-y-2">
+          {% for item in tab_filters %}{% with tile=item.tile f=item.f %}
+          <li class="flex items-start gap-1 rounded-field bg-base-200 px-2 py-1.5">
+            {% include "my_insights/partials/dashboard_tile.html" %}
+            {% if edit %}
+            <button type="button" class="btn btn-ghost btn-xs btn-square" hx-post="{% url 'my_insights:tile_remove' dashboard.dashboard_id tile.tile_id %}"
+                    hx-vals='{"panel": "1", "tab": "{{ tab.tab_id }}"}' hx-confirm="Remove this tab filter?"
+                    title="Remove this tab filter" aria-label="Remove the {{ tile.filter.column|default:'empty' }} tab filter">✕</button>
+            {% endif %}
+          </li>
+          {% endwith %}{% endfor %}
+        </ul>
+        {% else %}
+        <p class="text-xs text-base-content/60">None.{% if edit %} Example: ＋ Tab filter → Branch → one of Delhi, Pune, for this tab only.{% endif %}</p>
+        {% endif %}
+        {% if edit and filter_fields %}
+        <form method="post" action="{% url 'my_insights:tile_add' dashboard.dashboard_id %}" class="dropdown">
+          {% csrf_token %}<input type="hidden" name="kind" value="filter"><input type="hidden" name="tab" value="{{ tab.tab_id }}">
+          <div tabindex="0" role="button" class="btn btn-ghost btn-xs border-dashed border-base-300" title="Add a filter for the blocks in this tab only">＋ Tab filter</div>
+          <ul tabindex="0" class="menu dropdown-content menu-sm z-30 mt-1 max-h-72 w-60 flex-nowrap overflow-y-auto rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
+            {% for f in filter_fields %}
+            <li><button type="submit" name="filter_column" value="{{ f.name }}" title="{{ f.kind_class|capfirst }} field">{{ f.name }}</button></li>
+            {% endfor %}
+          </ul>
+        </form>
+        {% endif %}
+      </section>
+    </div>
+  </div>
+</aside>

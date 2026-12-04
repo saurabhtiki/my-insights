@@ -8,6 +8,12 @@ only (DuckDB) and is never saved to disk or the database.
 1. Install: `uv add "my-insights @ git+<repo-url>"`. For "From database", add the driver you
    need: `"my-insights[postgres] @ git+<repo-url>"` and/or `[mysql]` (or both: `[postgres,mysql]`).
    Without one, users see a message naming what to install.
+   For "Upload & transform" (clean data in Transform Data first, then send the tables here)
+   add the extra `[transform]` (brings transform-data, data-core and pandas), then
+   `INSTALLED_APPS += ["transform_data"]`, `path("transform/", include("transform_data.urls"))`
+   and `TRANSFORM_DATA = {"BASE_TEMPLATE": "base.html"}`. Transform Data keeps its tables in
+   the server's memory, so run one server process; your Tailwind build must also scan
+   `transform_data/templates`. Without it (or with `"ALLOW_TRANSFORM": False`) the tab is hidden.
 2. `INSTALLED_APPS += ["django.contrib.humanize", "django_datatable", "my_insights"]`
 3. `urlpatterns += [path("insights/", include("my_insights.urls"))]`
 4. Settings (all optional; defaults in `my_insights/conf.py`):

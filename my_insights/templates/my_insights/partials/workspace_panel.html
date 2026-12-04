@@ -39,6 +39,8 @@
           <span class="badge badge-primary badge-soft badge-sm shrink-0" title="A combined dataset: a main dataset with details added from lookup lists">Combined</span>
           {% elif dataset.db_source %}
           <span class="badge badge-accent badge-soft badge-sm shrink-0" title="Read from the database {{ dataset.db_source.server.label }}. Use Refresh to read it again; queries and charts on it keep working.">Database</span>
+          {% elif dataset.transform_source %}
+          <span class="badge badge-info badge-soft badge-sm shrink-0" title="Sent from Transform Data, made by {{ dataset.transform_source.step_count }} step{{ dataset.transform_source.step_count|pluralize }}.{% if allow_transform %} Use Change steps to edit them; queries and charts on it keep working.{% endif %}">🔧 Transform Data</span>
           {% elif dataset.api_source %}
           <span class="badge badge-accent badge-soft badge-sm shrink-0" title="Fetched from an API. Use Refresh to fetch it again; queries and charts on it keep working.">API</span>
           {% elif dataset.parent_id %}
@@ -66,6 +68,11 @@
                     title="Read this from the database again (read-only). Queries, charts and dashboards on it keep working.">
               <span class="loading loading-spinner loading-xs htmx-indicator"></span>↻ Refresh
             </button>
+            {% elif dataset.transform_source and allow_transform %}
+            <form method="post" action="{% url 'my_insights:dataset_transform' dataset.dataset_id %}">
+              {% csrf_token %}
+              <button class="btn btn-sm btn-info btn-soft" title="Open Transform Data with the steps that made this. Add the raw files again, edit, then Send: every dataset from these steps is replaced, and queries, charts and dashboards keep working.">🔧 Change steps</button>
+            </form>
             {% elif dataset.api_source %}
             <button type="button" class="btn btn-sm btn-accent btn-soft"
                     hx-post="{% url 'my_insights:dataset_refresh' dataset.dataset_id %}" hx-target="#workspace-panel" hx-swap="outerHTML" hx-disabled-elt="this"

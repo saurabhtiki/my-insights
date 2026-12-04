@@ -2,15 +2,14 @@
 a Filter block: f (its controls); Flag counts: flag_counts, flag_total; Flagged rows: table.{% endcomment %}{% load my_insights %}
 {% if tile.kind == "filter" %}
 <form hx-post="{% url 'my_insights:tile_filter' dashboard.dashboard_id tile.tile_id %}"
-      hx-trigger="change[!target.closest('[data-hold]')], submit" hx-target="closest [data-tile-body]" hx-swap="innerHTML" hx-sync="this:replace"
-      class="space-y-2" aria-label="Tab filter">
+      hx-trigger="change[!target.closest('[data-hold]')], submit" hx-target="this" hx-swap="outerHTML" hx-sync="this:replace"
+      class="min-w-0 flex-1 space-y-1" aria-label="Tab filter"
+      title="Filters only the blocks in this tab. Common filters filter every tab; both apply together.">
   {% csrf_token %}
-  <p class="text-xs font-semibold uppercase tracking-wide text-base-content/60"
-     title="Filters only the blocks in this tab. Common filters (above the tabs) filter every tab; both apply together.">⏷ Tab filter</p>
   {% if f %}
   <div class="flex flex-wrap items-center gap-2 text-sm">{% include "my_insights/partials/dashboard_filter_row.html" with removable=False %}</div>
   {% else %}
-  <p class="text-sm text-base-content/60">This filter has no field. Remove the block and add it again.</p>
+  <p class="text-sm text-base-content/60">This filter has no field. Remove it and add it again.</p>
   {% endif %}
   {% if filter_problem %}<p class="text-xs text-error">{{ filter_problem }}</p>{% endif %}
 </form>

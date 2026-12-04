@@ -297,7 +297,7 @@ def test_filter_block_on_the_page_saves_and_names_the_field(client):
     html = client.get(
         url("dashboard_tile", page_board.dashboard_id, block.tile_id), headers=HTMX
     ).content.decode()
-    assert "Tab filter" in html and "Choose values" in html
+    assert "Tab filter" in html and "Pick a value" in html
     key = block.filter.key
     response = client.post(
         url("tile_filter", page_board.dashboard_id, block.tile_id),

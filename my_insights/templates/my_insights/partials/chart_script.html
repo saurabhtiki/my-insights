@@ -24,10 +24,17 @@ file): the labels of this chart's own click, shown bright with the rest faded.
     }
     return indianNumber(value, Number.isInteger(value) ? 0 : 1);
   }
+  // A picked number style: "n:l:2" → 12.35 L, "nr:cr:1" → ₹ 0.1 Cr (charting.style_hint)
+  const NUMBER_STEPS = { full: [1, ""], k: [1e3, " K"], l: [1e5, " L"], cr: [1e7, " Cr"], m: [1e6, " M"] };
   // hint: "0" / "2" decimals, "r0" / "r2" with ₹, "p0" / "p2" a % with decimals (% of Total, % Yes), "pct", "short", "rshort"
   function chartNumber(value, hint) {
     if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return "";
     const number = Number(value);
+    const styled = /^n(r?):(full|k|l|cr|m):(\d)$/.exec(hint || "");
+    if (styled) {
+      const [step, word] = NUMBER_STEPS[styled[2]];
+      return (styled[1] ? "₹ " : "") + indianNumber(number / step, Number(styled[3])) + word;
+    }
     if (hint === "pct") return indianNumber(number, 1) + "%";
     if (/^p\d$/.test(hint || "")) return indianNumber(number, Number(hint.slice(-1))) + "%";
     if (hint === "short") return shortNumber(number);
@@ -48,12 +55,14 @@ file): the labels of this chart's own click, shown bright with the rest faded.
       const hint = series._fmt;
       if (series.type === "pie") {
         const withNumber = series.label._pie === "name_pct";
-        series.label.formatter = (p) => withNumber ? p.name + "\n" + chartNumber(p.value, hint) + " (" + p.percent + "%)" : p.name + " (" + p.percent + "%)";
+        const onChart = series._lfmt || hint;
+        series.label.formatter = (p) => withNumber ? p.name + "\n" + chartNumber(p.value, onChart) + " (" + p.percent + "%)" : p.name + " (" + p.percent + "%)";
         series.tooltip = { valueFormatter: (v) => chartNumber(v, hint) };
       } else if (series.type === "scatter") {
         series.label.formatter = (p) => p.value[2];
       } else {
-        series.label.formatter = (p) => chartNumber(p.value, hint);
+        const onChart = series._lfmt || hint;  // the picked style on the chart; hover: the full number
+        series.label.formatter = (p) => chartNumber(p.value, onChart);
         series.tooltip = { valueFormatter: (v) => chartNumber(v, hint) };
       }
     });

@@ -15,6 +15,7 @@ from . import (
     rule_views,
     sql_views,
     task_views,
+    transform_views,
     value_picker,
     views,
 )
@@ -44,6 +45,12 @@ urlpatterns = [
     path("api/test/", api_views.api_test, name="api_test"),
     path("api/import/", api_views.api_import, name="api_import"),
     path("datasets/<int:dataset_id>/refresh/", db_views.dataset_refresh, name="dataset_refresh"),
+    path("transform/start/", transform_views.transform_start, name="transform_start"),
+    path(
+        "datasets/<int:dataset_id>/transform/",
+        transform_views.dataset_transform,
+        name="dataset_transform",
+    ),
     path("datasets/<int:dataset_id>/", views.dataset_detail, name="dataset"),
     path("datasets/<int:dataset_id>/rename/", views.dataset_rename, name="dataset_rename"),
     path("datasets/<int:dataset_id>/fields/", query_views.dataset_fields, name="dataset_fields"),

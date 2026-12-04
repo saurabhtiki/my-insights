@@ -298,10 +298,8 @@ def read_note_values(workspace, raw: str, dataset, text: str, tile_id: int) -> l
     except ValueError:
         logger.warning("Note %s values were not readable: %r", tile_id, raw[:200])
         return []
-    if dataset is None:
-        return []
-    catalog = querying.field_catalog(dataset)
-    usable = {info.name: info for info in _filter_fields(dataset)}
+    catalog = querying.field_catalog(dataset) if dataset is not None else {}
+    usable = {info.name: info for info in _filter_fields(dataset)} if dataset is not None else {}
     in_text = set(dash.note_tokens(text))
     values: list[CardValue] = []
     for item in items if isinstance(items, list) else []:
@@ -318,7 +316,14 @@ def read_note_values(workspace, raw: str, dataset, text: str, tile_id: int) -> l
             value.number_format = ""
         if not label or label not in in_text or any(v.label == label for v in values):
             continue
-        if dash.value_problem(value, catalog, dataset.name):
+        query_id = item.get("query_id")
+        if query_id is not None:  # a saved query's value: the number its card shows
+            value = CardValue("", "", label, query_id=query_id if isinstance(query_id, int) else -1)
+            value.value_key = str(item.get("value_key", ""))[:40]
+            if not dash.query_value_problem(workspace, value):
+                values.append(value)
+            continue
+        if dataset is None or dash.value_problem(value, catalog, dataset.name):
             continue
         value.filters = _note_filters(item.get("filters"), usable)
         values.append(value)

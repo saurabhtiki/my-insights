@@ -28,7 +28,7 @@
       {% else %}
       <h1 class="truncate text-2xl font-bold tracking-tight">{{ dashboard.name }}</h1>
       {% endif %}
-      <p class="text-sm text-base-content/60">{% if edit %}Rows hold 1 to 5 blocks of equal width. Drag blocks by ⠿, also into another row. Changes are kept as you go.{% else %}Click a bar or slice to filter the other blocks in this tab. Common filters apply to every tab.{% endif %}</p>
+      <p class="text-sm text-base-content/60">{% if edit %}Rows hold 1 to 5 blocks of equal width. Drag blocks by ⠿, also into another row. Changes are kept as you go.{% else %}Click a bar or slice to filter the other blocks in this tab. Filters are on the left: common ones apply to every tab.{% endif %}</p>
     </div>
     <div class="flex shrink-0 flex-wrap items-center gap-2">
       {% if edit %}
@@ -51,8 +51,18 @@
   <div role="alert" class="alert alert-soft alert-warning"><span>{{ problem_notice }}</span></div>
   {% endif %}
 
-  {% include "my_insights/partials/dashboard_filters.html" %}
   {% include "my_insights/partials/dashboard_tabs.html" %}
+
+  {% with panel=edit|default:filter_rows|default:tab_filters %}
+  <div class="flex flex-col gap-4 lg:flex-row lg:items-start" {% if panel %}x-data="filterPanel({{ dashboard.dashboard_id }})"{% endif %}>
+  {% if panel %}{% include "my_insights/partials/dashboard_filter_panel.html" %}{% endif %}
+  <div class="min-w-0 flex-1 space-y-4">
+  {% if panel %}
+  <div class="flex flex-wrap items-center gap-2" x-show="!shown" x-cloak>
+    <button type="button" class="btn btn-sm" @click="wide ? fold(false) : openSmall = true" aria-controls="filter-panel" :aria-expanded="shown"
+            title="Show the filters: the common ones (every tab) and this tab's own">⏷ Filters{% if filter_count %} <span class="badge badge-sm badge-primary badge-soft">{{ filter_count }}</span>{% endif %}</button>
+  </div>
+  {% endif %}
 
   {# filters made by clicking a chart: kept in the page only, never saved #}
   <div x-data x-show="$store.dash.chips().length" x-cloak class="flex flex-wrap items-center gap-2" aria-label="Click filters">
@@ -68,6 +78,9 @@
   </div>
 
   {% include "my_insights/partials/dashboard_grid.html" %}
+  </div>
+  </div>
+  {% endwith %}
 
   {% if edit %}{% include "my_insights/partials/add_tile_dialog.html" %}{% endif %}
   {% include "my_insights/partials/idle_watch.html" %}
@@ -75,6 +88,30 @@
 
 {% include "my_insights/partials/chart_script.html" %}
 <script>
+  // The filter panel (dashboard_filter_panel.html). folded: put away on a wide screen,
+  // remembered per dashboard in this browser. openSmall: opened on a phone.
+  function filterPanel(dashboardId) {
+    const key = "insights-filters-folded-" + dashboardId;
+    let saved = false;
+    try { saved = localStorage.getItem(key) === "1"; } catch (error) { saved = false; }
+    // wide: the screen has room for the panel beside the blocks (Tailwind's lg, 1024px).
+    // Worked out here and used with x-show, not with hidden + lg:block classes, which hid
+    // the panel on wide screens too.
+    const wideQuery = window.matchMedia("(min-width: 1024px)");
+    return {
+      folded: saved,
+      openSmall: false,
+      wide: wideQuery.matches,
+      init() {
+        wideQuery.addEventListener("change", (event) => { this.wide = event.matches; });
+      },
+      get shown() { return this.wide ? !this.folded : this.openSmall; },
+      fold(value) {
+        this.folded = value;
+        try { localStorage.setItem(key, value ? "1" : "0"); } catch (error) { /* private mode: not kept */ }
+      },
+    };
+  }
   // Click filters: {tile id: [{column, part, kind, value, label}]}. Kept in the page only.
   document.addEventListener("alpine:init", () => {
     Alpine.store("dash", {
@@ -188,6 +225,7 @@
         this.$nextTick(() => htmx.trigger(this.box(), "note-refresh"));
       },
       describe(value) {
+        if (value.query_id != null) return value.label + " (from a saved query: its total, like a card)";
         const tests = (value.filters || []).length;
         return value.label + (tests ? ` (${tests} test${tests > 1 ? "s" : ""}: only some rows)` : "");
       },
@@ -231,12 +269,21 @@
           label = base.slice(0, LABEL_LENGTH - suffix.length).trim() + suffix;
         }
         // only the value's own fields (htmx also puts the element that asked, "elt", in it)
-        const { column, agg, number_format, filters } = value;
-        this.values.push({ label, column, agg, number_format, filters: filters || [] });
+        const { column, agg, number_format, filters, query_id, value_key } = value;
+        const picked = { label, column, agg, number_format, filters: filters || [] };
+        if (query_id != null) Object.assign(picked, { query_id, value_key });
+        this.values.push(picked);
         const box = this.box();
         box.setRangeText(`{${label}}`, box.selectionStart, box.selectionEnd, "end");
         this.picking = false;
         this.refresh();
+      },
+      // "Saved query" → Insert: the option's value is "query id:value key"
+      addQuery(select) {
+        const option = select && select.selectedOptions[0];
+        if (!option) return;
+        const [id, ...key] = option.value.split(":");
+        this.add({ label: option.text, column: "", agg: "", number_format: "", query_id: Number(id), value_key: key.join(":") });
       },
       rename(index) {
         const old = this.values[index].label;

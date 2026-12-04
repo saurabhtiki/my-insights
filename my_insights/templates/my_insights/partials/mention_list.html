@@ -1,8 +1,8 @@
-<div x-show="open" x-cloak class="absolute left-0 top-full z-50 mt-1 w-72 max-w-full rounded-box border border-base-300 bg-base-100 shadow-lg" role="listbox" aria-label="Pick a name">
+<div x-show="open" x-cloak class="absolute left-0 top-full z-50 mt-1 w-80 max-w-full rounded-box border border-base-300 bg-base-100 shadow-lg" role="listbox" aria-label="Pick a name">
   <p class="px-3 pt-2 text-xs text-base-content/60" x-text="hint"></p>
   <ul class="menu menu-sm max-h-64 w-full flex-nowrap overflow-y-auto">
     <template x-for="(item, index) in items" :key="item.insert">
-      <li><button type="button" class="justify-start" :class="index === active && 'menu-active'" role="option" :aria-selected="index === active"
+      <li><button type="button" class="justify-start" :class="[index === active && 'menu-active', item.indent && 'pl-7', item.dataset && 'font-semibold']" role="option" :aria-selected="index === active"
                   :title="item.help" @mousedown.prevent="pick(index)" @mouseenter="active = index">
         <span class="w-5 text-center text-xs text-base-content/60" x-text="item.icon"></span><span class="truncate" x-text="item.label"></span>
       </button></li>

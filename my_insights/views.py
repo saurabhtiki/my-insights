@@ -25,6 +25,7 @@ from .db_loading import DB_TYPES, open_database
 from .linking import describe_sources
 from .loading import UploadRejected, display_value, load_file
 from .models import Flag
+from .transform_link import transform_available
 from .uploads import MemoryOnlyUploadHandler
 from .workspace import (
     MB,
@@ -230,6 +231,7 @@ def page_context(request, workspace, expired: bool, **extra) -> dict:
         "allow_db_connect": conf.get("ALLOW_DB_CONNECT"),
         "allow_ai": conf.get("ALLOW_AI"),
         "allow_exceptions": conf.get("ALLOW_EXCEPTIONS"),
+        "allow_transform": transform_available(),
         "section": "data",  # the top tab: data (Dashboards) or exceptions
         "pending_databases": list(workspace.pending_databases.values()) if workspace else [],
         "pending_recipe": workspace.pending_recipe if workspace else None,

@@ -2,10 +2,12 @@
 The value picker (value_picker.py): field → measure → format, and "Only rows where" tests. It
 re-draws itself on any change, so every list only offers what fits. Needs p (field prefix),
 mode (card | multi | note), url, datasets, dataset, fields, values, filter_rows, …
-A note's picker has no dataset list of its own: it reads the note's (dataset_field).
+A note's picker has no dataset list of its own: it reads the note's (dataset_field). Its requests
+list fields by name ([name^='n5_'], plus the dataset): htmx 2 does not read "this" or
+"closest …" inside a list of selectors, so "this, [name=…]" sent the dataset only.
 {% endcomment %}
 <div data-picker class="space-y-3" hx-get="{{ url }}" hx-trigger="change[!target.closest('[data-hold]')], picker-reload" hx-target="this" hx-swap="outerHTML"
-     hx-include="this{% if dataset_field %}, [name='{{ dataset_field }}']{% endif %}" hx-sync="this:replace">
+     hx-include="{% if dataset_field %}[name^='{{ p }}'], [name='{{ dataset_field }}']{% else %}this{% endif %}" hx-sync="this:replace">
   <input type="hidden" name="{{ p }}count" value="{{ values|length }}">
   <input type="hidden" name="{{ p }}fcount" value="{{ filter_rows|length }}">
 
@@ -56,7 +58,7 @@ A note's picker has no dataset list of its own: it reads the note's (dataset_fie
       </select>
       {% else %}<input type="hidden" name="{{ p }}v{{ v.index }}_format" value="">{% endif %}
       {% if values|length > 1 %}
-      <button type="button" class="btn btn-ghost btn-xs btn-square" hx-get="{{ url }}" hx-include="closest [data-picker]{% if dataset_field %}, [name='{{ dataset_field }}']{% endif %}"
+      <button type="button" class="btn btn-ghost btn-xs btn-square" hx-get="{{ url }}" hx-include="{% if dataset_field %}[name^='{{ p }}'], [name='{{ dataset_field }}']{% else %}closest [data-picker]{% endif %}"
               hx-vals='{"{{ p }}action": "remove_value:{{ v.index }}"}' hx-target="closest [data-picker]" hx-swap="outerHTML"
               title="Remove {{ v.name }}" aria-label="Remove {{ v.name }}">✕</button>
       {% endif %}
@@ -120,13 +122,13 @@ A note's picker has no dataset list of its own: it reads the note's (dataset_fie
       {% elif f.item.op in "eq ne gt lt" %}
       <input name="{{ key }}_a" value="{{ f.a }}" inputmode="decimal" placeholder="e.g. 1,00,000" class="input input-xs w-28" aria-label="Number">
       {% endif %}
-      <button type="button" class="btn btn-ghost btn-xs btn-square" hx-get="{{ url }}" hx-include="closest [data-picker]{% if dataset_field %}, [name='{{ dataset_field }}']{% endif %}"
+      <button type="button" class="btn btn-ghost btn-xs btn-square" hx-get="{{ url }}" hx-include="{% if dataset_field %}[name^='{{ p }}'], [name='{{ dataset_field }}']{% else %}closest [data-picker]{% endif %}"
               hx-vals='{"{{ p }}action": "remove_filter:{{ forloop.counter0 }}"}' hx-target="closest [data-picker]" hx-swap="outerHTML"
               title="Remove this test" aria-label="Remove test {{ forloop.counter }}">✕</button>
     </div>
     {% endwith %}{% endfor %}
     {% if filter_rows|length < max_filters %}
-    <button type="button" class="btn btn-ghost btn-xs w-fit" hx-get="{{ url }}" hx-include="closest [data-picker]{% if dataset_field %}, [name='{{ dataset_field }}']{% endif %}"
+    <button type="button" class="btn btn-ghost btn-xs w-fit" hx-get="{{ url }}" hx-include="{% if dataset_field %}[name^='{{ p }}'], [name='{{ dataset_field }}']{% else %}closest [data-picker]{% endif %}"
             hx-vals='{"{{ p }}action": "add_filter"}' hx-target="closest [data-picker]" hx-swap="outerHTML"
             title="Count only rows that pass a test, e.g. Status is one of Paid (up to {{ max_filters }} tests, all must pass)">＋ Only rows where</button>
     {% endif %}
@@ -139,7 +141,7 @@ A note's picker has no dataset list of its own: it reads the note's (dataset_fie
       <input name="{{ p }}label" value="{{ picked.label }}" maxlength="100" class="input input-sm w-full" placeholder="{{ default_label }}"
              title="The words between {} in the text. Give a value with tests its own name, e.g. Paid amount" onkeydown="if (event.key === 'Enter') event.preventDefault()">
     </label>
-    <button type="button" class="btn btn-primary btn-sm" hx-get="{{ url }}" hx-include="closest [data-picker], [name='{{ dataset_field }}']"
+    <button type="button" class="btn btn-primary btn-sm" hx-get="{{ url }}" hx-include="[name^='{{ p }}'], [name='{{ dataset_field }}']"
             hx-vals='{"{{ p }}action": "insert"}' hx-target="closest [data-picker]" hx-swap="outerHTML"
             title="Put this value where the cursor is in the note, e.g. {Sum of Amount}">Insert</button>
   </div>

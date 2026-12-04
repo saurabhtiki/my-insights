@@ -58,6 +58,30 @@ def theme_colour(theme: str, position: int) -> str:
 
 
 SORTS = {"": "Query order", "desc": "Biggest first", "asc": "Smallest first"}
+# How numbers on a chart look, shown for 12,34,567. key: (label, example)
+NUMBER_STYLES = {
+    "": ("Auto", "12,34,567 on bars, 12.3 L on the axis"),
+    "full": ("Full", "12,34,567"),
+    "k": ("Thousands (K)", "1,234.6 K"),
+    "l": ("Lakhs (L)", "12.35 L"),
+    "cr": ("Crores (Cr)", "0.12 Cr"),
+    "m": ("Millions (M)", "1.23 M"),
+}
+AUTO_DECIMALS = {"k": 1, "l": 2, "cr": 2, "m": 2}  # Full: the value's own decimals
+DECIMALS = (0, 1, 2)
+
+
+def style_hint(chart: ChartSpec, number_format: str) -> str:
+    """The page's hint for a picked number style, e.g. "n:l:2" (12.35 L) or "nr:cr:1"
+    (₹ 0.1 Cr). "" = Auto (the old look). A % value keeps its own % look."""
+    style = chart.number_style
+    if not style or style not in NUMBER_STYLES or number_format.startswith("p"):
+        return ""
+    own = int(number_format[-1]) if number_format[-1:].isdigit() else 2  # as the page's default
+    decimals = chart.decimals if chart.decimals in DECIMALS else AUTO_DECIMALS.get(style, own)
+    return f"n{'r' if number_format.startswith('r') else ''}:{style}:{decimals}"
+
+
 DEFAULT_BARS = 30
 DEFAULT_SLICES = 10
 MAX_TOP = 500
@@ -419,6 +443,7 @@ def _cartesian(chart, values, rows, x_column, series_column, out):
             "name": name,
             "data": data,
             "_fmt": "pct" if percent else value.number_format,
+            "_lfmt": "" if percent else style_hint(chart, value.number_format),
             "emphasis": {"focus": "series"},
             "label": {
                 "show": chart.labels,
@@ -449,9 +474,9 @@ def _cartesian(chart, values, rows, x_column, series_column, out):
         "nameGap": 32,
         "axisLabel": {"hideOverlap": True},
     }
-    value_axes = [_value_axis(chart.y_title, left, percent)]
+    value_axes = [_value_axis(chart, chart.y_title, left, percent)]
     if right:
-        value_axes.append(_value_axis(chart.y2_title, right, False))
+        value_axes.append(_value_axis(chart, chart.y2_title, right, False))
         value_axes[1]["splitLine"] = {"show": False}
     if horizontal:
         category_axis |= {"inverse": True, "nameGap": 64}
@@ -469,13 +494,15 @@ def _cartesian(chart, values, rows, x_column, series_column, out):
     out.option = option
 
 
-def _value_axis(title: str, values, percent: bool) -> dict:
+def _value_axis(chart: ChartSpec, title: str, values, percent: bool) -> dict:
     axis = {"type": "value", "name": title, "nameLocation": "middle", "nameGap": 56}
     if percent:
         axis |= {"max": 100, "_fmt": "pct"}
     else:
         rupee = values and all(value.number_format.startswith("r") for value in values)
-        axis["_fmt"] = "rshort" if rupee else "short"
+        percent_only = values and all(value.number_format.startswith("p") for value in values)
+        styled = style_hint(chart, "p0" if percent_only else "r0" if rupee else "0")
+        axis["_fmt"] = styled or ("rshort" if rupee else "short")
     return axis
 
 
@@ -513,6 +540,7 @@ def _round(chart, values, rows, x_column, series_column, out):
         "name": value.label,
         "data": data,
         "_fmt": value.number_format,
+        "_lfmt": style_hint(chart, value.number_format),
         "radius": ["42%", "70%"] if chart.chart_type == "donut" else "70%",
         "center": ["50%", "50%"],
         "label": {"show": True, "_pie": "name_pct" if chart.labels else "name"},
@@ -573,7 +601,7 @@ def _scatter(chart, values, rows, x_column, series_column, out):
             "nameLocation": "middle",
             "nameGap": 32,
             "scale": True,
-            "_fmt": "short",
+            "_fmt": style_hint(chart, across.number_format) or "short",
         },
         "yAxis": {
             "type": "value",
@@ -581,7 +609,7 @@ def _scatter(chart, values, rows, x_column, series_column, out):
             "nameLocation": "middle",
             "nameGap": 56,
             "scale": True,
-            "_fmt": "short",
+            "_fmt": style_hint(chart, up.number_format) or "short",
         },
         "series": series,
         "tooltip": {"trigger": "item", "_scatter": [across.label, up.label]},

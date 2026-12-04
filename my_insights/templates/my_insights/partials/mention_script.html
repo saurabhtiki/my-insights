@@ -10,6 +10,8 @@ mentionBox('other-id') reads another json_script (the playbook box: the rule's c
     window.insightsMentionBox = true;
     const ICONS = { number: "#", integer: "#", text: "Aa", date: "📅", boolean: "✓" };
     const MAX_ITEMS = 20;
+    const MAX_SEARCHED = 40;  // dataset + field lines in the search list
+    const FIELDS_WHEN_EMPTY = 3;  // a bare @ shows each dataset with its first few fields
     const quote = (name) => (/^[\p{L}\p{N}_]+(?:-[\p{L}\p{N}_]+)*$/u.test(name) ? name : '"' + name.replaceAll('"', '""') + '"');
     const unquote = (text) => text.replace(/^"/, "").replace(/"$/, "").replaceAll('""', '"');
     const starts = (prev) => !prev || !/[\p{L}\p{N}_@."]/u.test(prev);
@@ -36,6 +38,35 @@ mentionBox('other-id') reads another json_script (the playbook box: the rule's c
       hits.sort((a, b) => label(b).toLocaleLowerCase().startsWith(wanted) - label(a).toLocaleLowerCase().startsWith(wanted));
       return hits.slice(0, MAX_ITEMS);
     }
+    const has = (text, part) => text.toLocaleLowerCase().includes(part.toLocaleLowerCase());
+    const fieldItem = (group, f, indent) => ({
+      label: indent ? group.name + "." + f.name : f.name, insert: "@" + quote(group.name) + "." + quote(f.name),
+      icon: f.calc ? "ƒ" : ICONS[f.kind] || "·", help: f.calc ? "Calculated field" : f.kind, indent,
+    });
+    const datasetItem = (group) => ({
+      label: group.name, insert: "@" + quote(group.name) + ".", icon: "🗂", dataset: true,
+      help: group.fields.length + " fields: pick to list them",
+    });
+
+    // The list for what is typed after @ (no dataset matched exactly): each dataset that
+    // matches, or has a field that matches, with those fields under it as Dataset.field.
+    // "@cust" → Customers + its fields · "@no" → Customers.No, Sales.No · "@cust.no" → Customers.No
+    function searched(groups, dataset, field) {
+      const items = [];
+      const perGroup = dataset === "" && field === null ? FIELDS_WHEN_EMPTY : MAX_ITEMS;
+      const order = [...groups].sort((a, b) => has(b.name, dataset) - has(a.name, dataset));
+      for (const group of order) {
+        const named = has(group.name, dataset);
+        const fields = group.fields.filter((f) => field !== null
+          ? named && has(f.name, field)
+          : named || has(f.name, dataset));
+        if (!fields.length && !(named && field === null)) continue;
+        items.push(datasetItem(group));
+        fields.slice(0, perGroup).forEach((f) => items.push(fieldItem(group, f, true)));
+        if (items.length >= MAX_SEARCHED) break;
+      }
+      return items.slice(0, MAX_SEARCHED);
+    }
 
     Alpine.data("mentionBox", (dataId = "mention-data") => ({
       open: false,
@@ -53,21 +84,21 @@ mentionBox('other-id') reads another json_script (the playbook box: the rule's c
         this.at = mention.at;
         const groups = this.groups();
         const single = groups.length === 1 && groups[0].name === "";  // columns only: @amount
-        if (single || mention.field !== null) {
-          const group = single ? groups[0]
-            : groups.find((each) => each.name.toLocaleLowerCase() === mention.dataset.toLocaleLowerCase());
-          if (!group) return this.close();
-          const prefix = single ? "@" : "@" + quote(group.name) + ".";
-          this.items = ranked(group.fields, single ? mention.dataset : mention.field, (f) => f.name).map((f) => ({
-            label: f.name, insert: prefix + quote(f.name),
+        const exact = mention.field !== null
+          && groups.find((each) => each.name.toLocaleLowerCase() === mention.dataset.toLocaleLowerCase());
+        if (single) {
+          this.items = ranked(groups[0].fields, mention.dataset, (f) => f.name).map((f) => ({
+            label: f.name, insert: "@" + quote(f.name),
             icon: f.calc ? "ƒ" : ICONS[f.kind] || "·", help: f.calc ? "Calculated field" : f.kind,
           }));
-          this.hint = single ? "Columns" : "Fields of " + group.name;
+          this.hint = "Columns";
+        } else if (exact) {
+          this.items = ranked(exact.fields, mention.field, (f) => f.name).map((f) => fieldItem(exact, f, false));
+          this.hint = "🔍 Fields of " + exact.name + (mention.field ? ": " + mention.field : "");
         } else {
-          this.items = ranked(groups, mention.dataset, (g) => g.name).map((g) => ({
-            label: g.name, insert: "@" + quote(g.name), icon: "🗂", help: g.fields.length + " fields",
-          }));
-          this.hint = "Datasets · type . after one for its fields";
+          this.items = searched(groups, mention.dataset, mention.field);
+          const typed = mention.dataset + (mention.field !== null ? "." + mention.field : "");
+          this.hint = typed ? "🔍 " + typed : "🔍 Type to search datasets and fields";
         }
         // Already typed in full (the only item is what is typed): nothing to pick, so the
         // list does not stay open over the buttons below the box.
@@ -81,13 +112,14 @@ mentionBox('other-id') reads another json_script (the playbook box: the rule's c
         const item = this.items[index], box = this.box;
         if (!item || !box) return;
         const caret = box.selectionStart;
-        const text = item.insert + " ";
+        // A dataset ends in "." with no space: its fields are listed next.
+        const text = item.dataset ? item.insert : item.insert + " ";
         box.value = box.value.slice(0, this.at) + text + box.value.slice(caret);
         const end = this.at + text.length;
         box.setSelectionRange(end, end);
         box.focus();
         box.dispatchEvent(new Event("input", { bubbles: true }));
-        this.close();
+        if (item.dataset) this.look(box); else this.close();
       },
       key(event) {
         if (!this.open || event.ctrlKey || event.metaKey) return;

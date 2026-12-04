@@ -165,12 +165,13 @@ def test_global_filters_save_and_name_the_fields_that_changed(setup, client):
     _, query, board = setup
     add(client, board, kind="table", query_id=query.query_id)
     page = client.get(url("dashboard", board.dashboard_id) + "?edit=1").content.decode()
-    assert "+ Add filter" in page
+    assert "＋ Common filter" in page and "＋ Tab filter" in page
     filters = url("dashboard_filters", board.dashboard_id)
     response = client.post(filters, {"action": "add_filter:Branch", "edit": "1"}, headers=HTMX)
     assert "HX-Trigger" not in response  # nothing ticked yet: no tile changes
     key = board.filters[0].key
-    assert "waiting" in response.content.decode()
+    text = response.content.decode()
+    assert "waiting" not in text and "pick a value; until then this filter does nothing" in text
     response = client.post(
         filters,
         {"filters": key, f"{key}_column": "Branch", f"{key}_op": "in", f"{key}_values": "MUM"},

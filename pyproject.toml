@@ -20,6 +20,12 @@ postgres = [
 mysql = [
     "pymysql>=1.1",
 ]
+# "Upload & transform" (Phase D1): clean data in Transform Data, send the tables here.
+# Direct git references: a host's install does not read this file's [tool.uv.sources].
+transform = [
+    "transform-data @ git+https://github.com/saurabhtiki/transform-data",
+    "data-core @ git+https://github.com/saurabhtiki/data-core",
+]
 
 [dependency-groups]
 dev = [
@@ -32,11 +38,15 @@ dev = [
     "openpyxl>=3.1.5",
     "psycopg[binary]>=3.2",
     "pymysql>=1.1",
+    "transform-data @ git+https://github.com/saurabhtiki/transform-data",
 ]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true  # the [transform] extra points straight at GitHub
 
 [tool.hatch.build.targets.wheel]
 packages = ["my_insights"]

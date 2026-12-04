@@ -193,6 +193,9 @@ class ChartSpec:
     sort: str = ""  # "" = the query's order | desc | asc (by the first value)
     percent: bool = False  # stacked charts: each bar adds up to 100%
     top_n: int | None = None  # None = the chart type's default (30 bars, 10 slices)
+    # How numbers on the chart and its axis look: "" Auto | full | k | l | cr | m (charting.NUMBER_STYLES)
+    number_style: str = ""
+    decimals: int | None = None  # 0–2; None = the style's own (charting.style_hint)
     # The headings when the chart was last saved, so a missing field can be named.
     names: dict[str, str] = field(default_factory=dict)
 
@@ -220,6 +223,10 @@ class CardValue:
     label: str = ""  # "" = the default, e.g. "Sum of Amount"
     number_format: str = ""  # querying.NUMBER_FORMATS key; "" = default
     filters: list[FilterItem] = field(default_factory=list)  # note values only
+    # A note value from a saved query: the number a card from that query shows (its total).
+    # column / agg are then unused.
+    query_id: int | None = None
+    value_key: str = ""
 
 
 @dataclass
@@ -345,6 +352,20 @@ class DbSource:
 
 
 @dataclass
+class TransformSource:
+    """A dataset sent from Transform Data ("Upload & transform"): its steps, so "Change steps"
+    can open them again. Memory only. `recipe` holds steps and table names, never data."""
+
+    recipe: dict
+    output: str  # the table's name in Transform Data, e.g. "sales_clean"
+    group: str  # the same for every table sent from one Transform Data page
+
+    @property
+    def step_count(self) -> int:
+        return len(self.recipe.get("steps") or [])
+
+
+@dataclass
 class Dataset:
     dataset_id: int
     name: str
@@ -364,6 +385,7 @@ class Dataset:
     # so Refresh updates them together.
     api_source: ApiSource | None = None
     db_source: DbSource | None = None  # set on each table / own query read from a server
+    transform_source: TransformSource | None = None  # sent from Transform Data
     notice: str = ""  # e.g. "Not in the latest API reply"
     # Database foreign keys: (column, lookup dataset id, lookup column), shown as top suggestions
     foreign_keys: list[tuple[str, int, str]] = field(default_factory=list)

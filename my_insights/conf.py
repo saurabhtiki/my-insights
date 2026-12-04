@@ -44,6 +44,11 @@ DEFAULTS = {
     "DB_CONNECT_SECONDS": 15,  # wait this long for the server to answer
     # Longest one read may run on the server (a table import or an own query), then it stops.
     "DB_QUERY_SECONDS": 300,
+    # "Upload & transform": Transform Data opens, the user adds files / a database / an API,
+    # cleans and combines them with steps, ticks the finished tables and sends them here as
+    # datasets. Needs `uv add "my-insights[transform]"`, "transform_data" in INSTALLED_APPS
+    # and path("transform/", include("transform_data.urls")). The tab is hidden otherwise.
+    "ALLOW_TRANSFORM": True,
     # Recipes: a setup (links, queries, charts, dashboards) as JSON with no data. With no
     # hooks the user downloads / uploads a .json file. A host can store recipes itself:
     #   RECIPE_SAVE = "stock_audit.recipes.save"  → save(request, recipe: dict, name) -> str

@@ -258,6 +258,37 @@ def fix_layout(dashboard: Dashboard) -> None:
         if tile.tile_id not in placed:
             row = DashboardRow(dashboard.new_part_id(), start_height(tile), [tile.tile_id])
             dashboard.tabs[0].rows.append(row)
+    _gather_filter_blocks(dashboard)
+
+
+def _gather_filter_blocks(dashboard: Dashboard) -> None:
+    """A tab's Filter blocks show in the filter panel, not among the blocks. In the tab they
+    sit in rows of their own at the bottom (Filter blocks only), which the grid skips. A Filter
+    block in a row with other blocks (an older dashboard) moves out of it."""
+    filters = {tile.tile_id for tile in dashboard.tiles if tile.kind == "filter"}
+    if not filters:
+        return
+    for tab in dashboard.tabs:
+        rows, tail, pulled = [], [], []
+        for row in tab.rows:
+            mine = [i for i in row.tile_ids if i in filters]
+            if mine and len(mine) == len(row.tile_ids):
+                tail.append(row)
+                continue
+            if mine:
+                pulled += mine
+                row.tile_ids = [i for i in row.tile_ids if i not in filters]
+            rows.append(row)
+        for start in range(0, len(pulled), MAX_BLOCKS):
+            part = pulled[start : start + MAX_BLOCKS]
+            tail.append(DashboardRow(dashboard.new_part_id(), "S", part))
+        tab.rows = rows + tail
+
+
+def is_filter_row(dashboard: Dashboard, row: DashboardRow) -> bool:
+    """A row of Filter blocks only: shown in the filter panel, not as a row."""
+    kinds = {tile.tile_id: tile.kind for tile in dashboard.tiles}
+    return bool(row.tile_ids) and all(kinds.get(i) == "filter" for i in row.tile_ids)
 
 
 def find_tab(dashboard: Dashboard, tab_id) -> DashboardTab | None:
@@ -601,8 +632,13 @@ def has_value(workspace, query, value_key: str) -> bool:
 
 
 def note_part(tile: DashboardTile, value: CardValue | None) -> DashboardTile:
-    """A note's live value, asked like a card from the note's dataset. It keeps the note's
-    id, so the note is never "its own" clicked chart. None: the bare dataset (no value)."""
+    """A note's live value, asked like a card: from the note's dataset, or (a query value)
+    like a card from that saved query. It keeps the note's id, so the note is never "its
+    own" clicked chart. None: the bare dataset (no value)."""
+    if value is not None and value.query_id is not None:
+        return DashboardTile(
+            tile.tile_id, "card", query_id=value.query_id, value_key=value.value_key
+        )
     return DashboardTile(
         tile.tile_id,
         "card",
@@ -617,9 +653,14 @@ def query_tiles(tile: DashboardTile) -> list[DashboardTile]:
     """The tiles whose questions this tile shows: itself, or a note's live values (or its
     bare dataset), none for a filter, flag or old block."""
     if tile.kind == "note":
-        if tile.dataset_id is None:
-            return []
-        return [note_part(tile, value) for value in tile.values] or [note_part(tile, None)]
+        parts = [
+            note_part(tile, value)
+            for value in tile.values
+            if value.query_id is not None or tile.dataset_id is not None
+        ]
+        if not parts and tile.dataset_id is not None:
+            parts = [note_part(tile, None)]
+        return parts
     return [tile] if tile.kind in QUERY_KINDS else []
 
 
@@ -1196,6 +1237,44 @@ def parse_token(label: str, dataset) -> tuple[CardValue | None, str]:
     )
 
 
+QUERY_DASHES = (" — ", " - ")  # {Query — Value}; " - " is easier to type
+
+
+def parse_query_token(workspace, label: str) -> tuple[CardValue | None, str] | None:
+    """A typed {Sales by mode — Sum of Sales} → (the value, "") or (None, why not). None when
+    the label doesn't start with a saved query's name (then it is no query value)."""
+    folded = label.casefold()
+    queries = sorted(workspace.queries.values(), key=lambda q: len(q.name), reverse=True)
+    for query in queries:
+        for sep in QUERY_DASHES:
+            start = f"{query.name}{sep}".casefold()
+            if not folded.startswith(start):
+                continue
+            wanted = label[len(start) :].strip().casefold()
+            choices = value_choices(workspace, query)
+            for key, value_label in choices:
+                if value_label.casefold() == wanted:
+                    return CardValue("", "", label, query_id=query.query_id, value_key=key), ""
+            if " of " not in f" {wanted} ":  # e.g. {Sales - Q1 plan}: just text
+                return None
+            names = ", ".join(value_label for _, value_label in choices) or "no numbers"
+            return (
+                None,
+                f"No value “{label[len(start) :].strip()}” in the query “{query.name}”. It has: {names}.",
+            )
+    return None
+
+
+def query_value_problem(workspace, value: CardValue) -> str:
+    """Why a note's query value can't be shown ("" when it can)."""
+    query = workspace.queries.get(value.query_id)
+    if query is None:
+        return "The saved query of this value was removed."
+    if not has_value(workspace, query, value.value_key):
+        return f"This value is no longer in the query “{query.name}”."
+    return ""
+
+
 def is_value_like(label: str, dataset) -> bool:
     """Is a typed {…} meant as a value? "Something of Something" (typos too, so they get a
     ⚠ with the reason), or a total formula's own name. Other braces stay text, e.g.
@@ -1216,12 +1295,18 @@ def note_values(workspace, tile: DashboardTile) -> dict[str, CardValue | str]:
     stored = {value.label: value for value in tile.values}
     found: dict[str, CardValue | str] = {}
     for label in note_tokens(tile.text):
-        if label not in stored and not is_value_like(label, dataset):
+        typed_query = None if label in stored else parse_query_token(workspace, label)
+        if label not in stored and typed_query is None and not is_value_like(label, dataset):
             continue
         if len(found) >= MAX_NOTE_VALUES:
             found[label] = f"A note shows at most {MAX_NOTE_VALUES} live values."
         elif label in stored:
-            found[label] = stored[label]
+            value = stored[label]
+            problem = query_value_problem(workspace, value) if value.query_id is not None else ""
+            found[label] = problem or value
+        elif typed_query is not None:
+            value, problem = typed_query
+            found[label] = value if value is not None else problem
         elif dataset is None:
             found[label] = (
                 "The note's dataset was removed. Pick another in ✎."
@@ -1248,7 +1333,10 @@ def _note_values(workspace, dashboard, tile, fields, clicks, view, today) -> dic
         found = tile_query(workspace, dashboard, part.tile, fields, clicks, part)
         if found is not None:
             _card(workspace, part.tile, *found, part, today)
-        name = dataset.name if dataset is not None else ""
+        if value.query_id is not None:
+            name = workspace.queries[value.query_id].name
+        else:
+            name = dataset.name if dataset is not None else ""
         shown[label] = ShownValue(part.card_value, part.card_full, part.problem, False, name)
         if part.problem:
             logger.info("Note %s value %r not shown: %s", tile.tile_id, label, part.problem)
@@ -1381,6 +1469,15 @@ def render_note(text: str, shown: dict) -> SafeString:
             lines.append(_inline(raw, shown))
     flush()
     return mark_safe("".join(blocks))  # every piece is escaped above
+
+
+def note_query_choices(workspace) -> list[dict]:
+    """A note's "Saved query" values: [{query_id, value_key, label: "Query — Value"}]."""
+    return [
+        {"query_id": query.query_id, "value_key": key, "label": f"{query.name} — {label}"}
+        for query in sorted(workspace.queries.values(), key=lambda q: q.name.casefold())
+        for key, label in value_choices(workspace, query)
+    ]
 
 
 def card_choices(workspace) -> list[tuple[str, str]]:

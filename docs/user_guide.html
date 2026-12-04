@@ -105,11 +105,12 @@ Saved things (queries, charts, dashboards, rules) stay. Only the data has to com
   <h2><span class="num">1</span>Upload your data</h2>
   <p class="lead">The home page (<b>My Insights</b>) is where all your data goes in.</p>
   <ol class="steps">
-    <li>Open <b>My Insights</b>. Under <b>Your data</b> pick one of three tabs:
+    <li>Open <b>My Insights</b>. Under <b>Your data</b> pick a tab:
       <ul>
         <li><span class="btn">Upload files</span>: CSV, Excel (XLSX / XLSM), JSON or SQLite (.db) files.</li>
         <li><span class="btn">From API</span>: paste a web address that returns JSON. Add headers or a body if the API needs them.</li>
         <li><span class="btn">From database</span>: read tables from a PostgreSQL or MySQL server (read only).</li>
+        <li><span class="btn">Upload &amp; transform</span>: clean and combine messy data in Transform Data first (see below).</li>
       </ul>
     </li>
     <li>Drop the files in the box, or click it to choose them (up to 10 at a time).</li>
@@ -117,6 +118,15 @@ Saved things (queries, charts, dashboards, rules) stay. Only the data has to com
   </ol>
   <div class="example"><b>Example:</b> upload <code>Sales.xlsx</code> with two sheets, <i>Jan</i> and <i>Feb</i>. You get two datasets, one per sheet.</div>
   <div class="tip"><b>Tip:</b> extra spaces are trimmed, blank rows are skipped and dates are found by themselves. You don't need to clean the file first.</div>
+  <h3>Upload &amp; transform: clean the data first</h3>
+  <p>Use it when a file has a title above the headers, a <i>Total</i> row at the bottom, <i>N/A</i> in a number column, or when two files must be joined before you start.</p>
+  <ol class="steps">
+    <li>Pick <span class="btn">Upload &amp; transform</span> and press <span class="btn">Open Transform Data →</span>.</li>
+    <li>Add your files (or a database / web API), then add steps: pick the header row, fix odd values, join, add <code>[Sales] - [Cost]</code>…</li>
+    <li>In the blue bar at the top, tick the tables you want and press <span class="btn">Send to My Insights</span>. Each becomes a dataset marked <b>🔧 Transform Data</b>.</li>
+    <li>To change a step later, press <span class="btn">🔧 Change steps</span> on the dataset, add the raw files again, edit, and send. The datasets keep their names, so your queries, charts and dashboards keep working.</li>
+  </ol>
+  <div class="example"><b>Example:</b> <code>sales.xlsx</code> + <code>customers.csv</code> → join on Customer ID → tick <i>sales_clean</i> → Send. You get one dataset, <i>sales_clean</i>, with the customer names in it.</div>
 </section>
 
 <section id="profile">
@@ -169,6 +179,7 @@ Saved things (queries, charts, dashboards, rules) stay. Only the data has to com
     <li>From a saved query (or <span class="btn">New chart</span> on the card), open the chart panel.</li>
     <li>Pick a type: bar, horizontal bar, stacked, line, area, pie, donut, scatter or combo.</li>
     <li>Optional: add a title, axis names, colours, or <b>Split by</b> to get one line or colour per value (e.g. one line per branch).</li>
+    <li>Optional: pick a <b>Number format</b> for the numbers on the chart and its axis: Auto, Full (12,34,567), Thousands (1,234.6 K), Lakhs (12.35 L), Crores (0.12 Cr) or Millions (1.23 M), and how many <b>decimals</b> (0, 1 or 2). Pointing at a bar still shows the full number.</li>
     <li>Save the chart. It changes by itself when its query changes.</li>
   </ol>
   <div class="example"><b>Example:</b> query "Sales by month", line chart, split by <i>Branch</i>. You get one line per branch.</div>
@@ -179,15 +190,16 @@ Saved things (queries, charts, dashboards, rules) stay. Only the data has to com
   <p class="lead">A dashboard puts several charts, tables and numbers on one page.</p>
   <ol class="steps">
     <li>On the home page press <span class="btn">＋ New dashboard</span>, or use "Add to dashboard" on a chart or query.</li>
-    <li>Press <span class="btn">✎ Edit</span>, then <span class="btn">＋ Add block</span>. A block can be a chart, a table, a <b>card</b>, a <b>multi-row card</b>, a note, a filter, or flags.</li>
+    <li>Press <span class="btn">✎ Edit</span>, then <span class="btn">＋ Add block</span>. A block can be a chart, a table, a <b>card</b>, a <b>multi-row card</b>, a note, or flags.</li>
     <li>A <b>card</b> shows one number. Pick a <b>field</b> first, then a <b>measure</b>: e.g. <code>Amount</code> → <code>Sum</code> gives <b>₹ 1.2 Cr</b>. Only measures that fit the field are listed (a text field like Branch has Count, not Average). Add "Only rows where" to count some rows, e.g. Status is Paid. Point at the number to see it in full (₹ 1,20,34,500).</li>
     <li>A <b>multi-row card</b> shows up to 4 numbers side by side, or one line per group, e.g. <i>Delhi ₹ 40 L · Pune ₹ 30 L</i>, largest first. Click a line to filter the other blocks in the tab.</li>
     <li>In a <b>note</b>, press <span class="btn">＋ Insert value</span> to put a live number in the text, e.g. "Sales this year: {Sum of Amount}". You can also type <code>{Sum of Amount}</code> yourself; a typo shows ⚠ with the reason when you point at it.</li>
+    <li>A note can also show a <b>saved query's</b> number: <span class="btn">＋ Insert value</span> → <b>Saved query</b>, e.g. <code>{Sales by mode — Sum of Sales}</code>. It is the same number a card from that query shows: the query's total (its groups are left out), e.g. <i>"Average bill {Sales by mode — Avg of Sales}"</i>.</li>
     <li>A table shows a <b>dataset</b> (raw rows, e.g. every sale line) or a <b>query</b> (calculated results, e.g. sales per branch). Use S / M / L, Lines and Columns above it to change how it looks.</li>
     <li>Blocks sit in <b>rows</b>: 1 to 5 side by side, all the same width. Three blocks in a row are 33% each. Pick each row's height: S, M or L.</li>
     <li>Drag a block by ⠿ into another row; it takes that row's size. A full row (5 blocks) says no. Move rows with ↑ ↓. Press <span class="btn">Done</span>.</li>
     <li>Use <b>tabs</b> to split a big dashboard, e.g. "Sales" and "Stock". <span class="btn">＋ Add tab</span>, rename, ← →, Delete tab.</li>
-    <li><b>Common filters</b> (at the top) apply to every tab. A <b>Filter</b> block applies to its own tab only. Both work together.</li>
+    <li>Filters sit in the <b>panel on the left</b>. <b>Common filters</b> apply to every tab; <b>this tab's filters</b> only to the open tab. Both work together. In Edit mode add them with <span class="btn">＋ Common filter</span> or <span class="btn">＋ Tab filter</span>. Press <b>«</b> to fold the panel away (on a phone, press <span class="btn">⏷ Filters</span>).</li>
     <li>Click a bar or slice on a chart and the other blocks in that tab filter to it. Press <span class="btn">Clear all</span> to undo.</li>
     <li>The <b>Exceptions &amp; Flags</b> tab shows the open flags of your data, by severity. You can change it or delete it like any tab.</li>
   </ol>
@@ -220,6 +232,7 @@ Saved things (queries, charts, dashboards, rules) stay. Only the data has to com
     <li>Press <span class="btn">✨ Ask AI</span>. The first time, fill in your AI service address, key and model, then save. The key is kept for this session only.</li>
     <li>Type your question, e.g. <i>"Monthly sales by branch for this financial year, as a line chart"</i>.
       Type <code>@</code> to point at a dataset or field from a list: <i>"Total <code>@sales.Amount</code> by <code>@sales.Branch</code>"</i>.
+      The list shows each dataset with its fields (<code>sales.Amount</code>); what you type after <code>@</code> searches both, e.g. <code>@amo</code> finds <code>sales.Amount</code>. Picking a dataset lists its fields straight away.
       The AI then reads only the datasets you mention (none = all). A typo, e.g. <code>@sales.Amout</code>, is caught before sending ("Did you mean @sales.Amount?").</li>
     <li>Check the SQL, its plain explanation and the result. Nothing runs without you seeing it.</li>
     <li>Ask follow-ups, e.g. <i>"only Pune"</i> or <i>"add average also"</i>. The AI remembers your last 5 questions.</li>

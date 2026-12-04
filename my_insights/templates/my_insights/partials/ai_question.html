@@ -7,12 +7,13 @@
     {% if problem %}<div role="alert" class="alert alert-soft alert-error py-2 text-sm">{{ problem }}</div>{% endif %}
     <input type="hidden" name="dataset" value="{{ hint|default_if_none:'' }}">
     <label class="form-control block">
-      <span class="label text-sm">Notes for AI <span class="text-base-content/50">(optional, kept for this session)</span></span>
+      <span class="label text-sm">Question <span class="text-base-content/50" title="Type @ to point at a dataset (@sales) or a field (@sales.Amount). The AI then reads only the datasets you mention. No @ = all datasets.">(type @ for a dataset or field)</span></span>
       <div class="relative" x-data="mentionBox()">
-        <textarea name="notes" rows="2" maxlength="{{ max_notes }}" class="textarea textarea-sm w-full"
-                  placeholder="Item code = @sales.&quot;Item no&quot;&#10;Sale value = @sales.&quot;Net Amt&quot;"
-                  title="Your words for fields, so the AI picks the right column. Type @ to pick a dataset or field. Sent with every question until you change it. Names only: don't paste data here."
-                  {% include "my_insights/partials/mention_keys.html" %}>{{ ai_notes }}</textarea>
+        <textarea name="question" rows="3" required maxlength="{{ max_question }}" class="textarea w-full"
+                  placeholder="e.g. Monthly @sales.Amount by @sales.Branch for this financial year, as a line chart"
+                  title="Ask in plain words: what to add up or count, per what, for which dates. Type @ to pick a dataset or field: the AI reads only the datasets you mention (none = all). Ctrl+Enter sends it."
+                  @keydown.ctrl.enter.prevent="$el.form.requestSubmit()"
+                  {% include "my_insights/partials/mention_keys.html" %}>{{ question }}</textarea>
         {% include "my_insights/partials/mention_list.html" %}
       </div>
     </label>
@@ -31,13 +32,12 @@
       </div>
     </div>
     <label class="form-control block">
-      <span class="label text-sm">Question <span class="text-base-content/50" title="Type @ to point at a dataset (@sales) or a field (@sales.Amount). The AI then reads only the datasets you mention. No @ = all datasets.">(type @ for a dataset or field)</span></span>
+      <span class="label text-sm">Notes for AI <span class="text-base-content/50">(optional, kept for this session)</span></span>
       <div class="relative" x-data="mentionBox()">
-        <textarea name="question" rows="3" required maxlength="{{ max_question }}" class="textarea w-full"
-                  placeholder="e.g. Monthly @sales.Amount by @sales.Branch for this financial year, as a line chart"
-                  title="Ask in plain words: what to add up or count, per what, for which dates. Type @ to pick a dataset or field: the AI reads only the datasets you mention (none = all). Ctrl+Enter sends it."
-                  @keydown.ctrl.enter.prevent="$el.form.requestSubmit()"
-                  {% include "my_insights/partials/mention_keys.html" %}>{{ question }}</textarea>
+        <textarea name="notes" rows="2" maxlength="{{ max_notes }}" class="textarea textarea-sm w-full"
+                  placeholder="Item code = @sales.&quot;Item no&quot;&#10;Sale value = @sales.&quot;Net Amt&quot;"
+                  title="Your words for fields, so the AI picks the right column. Type @ to pick a dataset or field. Sent with every question until you change it. Names only: don't paste data here."
+                  {% include "my_insights/partials/mention_keys.html" %}>{{ ai_notes }}</textarea>
         {% include "my_insights/partials/mention_list.html" %}
       </div>
     </label>

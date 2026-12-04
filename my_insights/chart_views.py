@@ -68,6 +68,10 @@ def read_chart_form(data) -> ChartSpec | None:
     sort = data.get("chart_sort", "")
     chart.sort = sort if sort in charting.SORTS else ""
     chart.percent = data.get("chart_percent") == "1"
+    style = data.get("chart_number_style", "")
+    chart.number_style = style if style in charting.NUMBER_STYLES else ""
+    decimals = data.get("chart_decimals", "")
+    chart.decimals = int(decimals) if decimals in ("0", "1", "2") else None
     try:
         top_n = int(data.get("chart_top_n", ""))
     except ValueError:
@@ -164,6 +168,10 @@ def chart_context(
         ],
         "chart_themes": [(key, label) for key, (label, _) in charting.THEMES.items()],
         "chart_sorts": list(charting.SORTS.items()),
+        "chart_number_styles": [
+            (key, label, example) for key, (label, example) in charting.NUMBER_STYLES.items()
+        ],
+        "chart_decimals": charting.DECIMALS,
         "chart_groups": groups,
         "chart_series_label": dict(groups).get(chart.series, ""),
         "chart_values": values,

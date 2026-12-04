@@ -14,7 +14,7 @@
   {% endif %}
 
   <div x-data="{ source: 'files' }" class="space-y-0">
-  {% if allow_api or allow_db_connect %}
+  {% if allow_api or allow_db_connect or allow_transform %}
   <div role="tablist" class="tabs tabs-lift">
     <button type="button" role="tab" class="tab" :class="source === 'files' && 'tab-active'" :aria-selected="source === 'files'"
             @click="source = 'files'" title="Upload CSV, Excel, JSON or SQLite database files from your computer">Upload files</button>
@@ -25,6 +25,10 @@
     {% if allow_db_connect %}
     <button type="button" role="tab" class="tab" :class="source === 'db' && 'tab-active'" :aria-selected="source === 'db'"
             @click="source = 'db'" title="Read tables from a live PostgreSQL or MySQL server, e.g. your ERP's orders. Read-only: nothing on the server is changed.">From database</button>
+    {% endif %}
+    {% if allow_transform %}
+    <button type="button" role="tab" class="tab" :class="source === 'transform' && 'tab-active'" :aria-selected="source === 'transform'"
+            @click="source = 'transform'" title="Messy or several sources? Clean and combine them in Transform Data first, then send the finished tables here">Upload &amp; transform</button>
     {% endif %}
   </div>
   {% endif %}
@@ -70,6 +74,7 @@
   </form>
   {% if allow_api %}{% include "my_insights/partials/api_form.html" %}{% endif %}
   {% if allow_db_connect %}{% include "my_insights/partials/db_form.html" %}{% endif %}
+  {% if allow_transform %}{% include "my_insights/partials/transform_start.html" %}{% endif %}
   </div>
 
   {% include "my_insights/partials/workspace_panel.html" %}

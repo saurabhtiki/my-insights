@@ -1,16 +1,17 @@
 {% comment %}
 Edit mode: a Note tile's editor (inside dashboard_grid.html's ✎ box, and the Add block box).
 Needs tile (tile_id, text, dataset_id), t (its values_json), dashboard, note_datasets,
-max_note_values.
+note_queries, max_note_values.
 The toolbar only adds simple marks to the text (**bold**, _italic_, __underline__, # sizes,
 - bullets, 1. numbers); the preview under the box shows how the note will look.
 "＋ Insert value" picks field → measure (value_picker.html) and puts {name} in the text: on the
-dashboard it becomes that value's number, worked out from the note's dataset. A {Sum of Amount}
-typed by hand works too.
+dashboard it becomes that value's number, worked out from the note's dataset. Or it picks a
+saved query's value, {Sales by mode — Sum of Sales}: the number a card from that query shows
+(its total). A {Sum of Amount} or {Query — Value} typed by hand works too.
 {% endcomment %}
 <div data-note-editor x-data="noteEditor({{ t.values_json }}, {{ max_note_values }})" @note-reset="reset()" @note-insert="add($event.detail)" class="space-y-2">
   <label class="flex flex-wrap items-center gap-2 text-sm" title="Every {value} in this note is worked out from this dataset">
-    <span class="text-base-content/70">Values from</span>
+    <span class="text-base-content/70">Field values from</span>
     {% if note_datasets %}
     <select name="t{{ tile.tile_id }}_dataset" class="select select-sm min-w-0 flex-1" aria-label="The note's dataset"
             @change="refresh(); const p = $root.querySelector('[data-picker]'); if (p) htmx.trigger(p, 'picker-reload')">
@@ -35,22 +36,50 @@ typed by hand works too.
     </select>
     <button type="button" class="btn btn-xs" @click="list('- ')" title="Bullets for the lines you are on (adds - at the start). Click again to remove">• List</button>
     <button type="button" class="btn btn-xs" @click="list('1. ')" title="Numbers for the lines you are on (adds 1. 2. …). Click again to remove">1. List</button>
-    {% if note_datasets %}
+    {% if note_datasets or note_queries %}
     <button type="button" class="btn btn-xs btn-primary btn-soft" @click="picking = !picking" :disabled="values.length >= max"
-            title="Pick a field and a measure, e.g. Amount → Sum. It goes where the cursor is, as {Sum of Amount}">＋ Insert value</button>
+            title="Pick a field and a measure (e.g. Amount → Sum), or a saved query's value. It goes where the cursor is, as {Sum of Amount}">＋ Insert value</button>
     {% endif %}
   </div>
 
   <textarea name="t{{ tile.tile_id }}_text" rows="6" maxlength="2000" class="textarea textarea-sm w-full font-mono" aria-label="Note text" x-ref="text"
             hx-post="{% url 'my_insights:note_preview' dashboard.dashboard_id tile.tile_id %}" hx-trigger="input changed delay:300ms, note-refresh"
             hx-target="#note-preview-{{ tile.tile_id }}" hx-swap="innerHTML" hx-sync="this:replace"
-            title="Type the note. New lines are kept and links (https://…) become clickable. A value is written {Measure of Field}, e.g. {Sum of Amount}">{{ tile.text }}</textarea>
+            title="Type the note. New lines are kept and links (https://…) become clickable. A value is written {Measure of Field}, e.g. {Sum of Amount}, or {Query — Value}, e.g. {Sales by mode — Sum of Sales}">{{ tile.text }}</textarea>
 
-  {% if note_datasets %}
-  <div x-show="picking" x-cloak class="rounded-box border border-base-300 bg-base-200/40 p-3">
-    <div hx-get="{% url 'my_insights:value_picker' %}?mode=note&prefix=n{{ tile.tile_id }}_&dataset_field=t{{ tile.tile_id }}_dataset"
-         hx-trigger="intersect once" hx-include="[name='t{{ tile.tile_id }}_dataset']" hx-swap="outerHTML">
-      <span class="loading loading-spinner loading-xs" aria-label="Loading"></span>
+  {% if note_datasets or note_queries %}
+  <div x-show="picking" x-cloak class="space-y-3 rounded-box border border-base-300 bg-base-200/40 p-3"
+       x-data="{ from: '{% if note_datasets %}dataset{% else %}query{% endif %}' }">
+    <div class="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Where the value comes from">
+      <label class="flex cursor-pointer items-start gap-2 rounded-box border bg-base-100 p-2 text-sm" :class="from === 'dataset' ? 'border-primary' : 'border-base-300'"
+             title="Work a number out from the note's dataset, e.g. Sum of Amount">
+        <input type="radio" value="dataset" class="radio radio-xs mt-0.5" x-model="from" {% if not note_datasets %}disabled{% endif %}>
+        <span><b>Field → measure</b><br><span class="text-xs text-base-content/60">Example: Sum of Amount.</span></span>
+      </label>
+      <label class="flex cursor-pointer items-start gap-2 rounded-box border bg-base-100 p-2 text-sm" :class="from === 'query' ? 'border-primary' : 'border-base-300'"
+             title="A saved query's number: the same as a card from that query shows (its total, groups left out)">
+        <input type="radio" value="query" class="radio radio-xs mt-0.5" x-model="from" {% if not note_queries %}disabled{% endif %}>
+        <span><b>Saved query</b><br><span class="text-xs text-base-content/60">Its total, like a Card.</span></span>
+      </label>
+    </div>
+    {% if note_datasets %}
+    <div x-show="from === 'dataset'">
+      <div hx-get="{% url 'my_insights:value_picker' %}?mode=note&prefix=n{{ tile.tile_id }}_&dataset_field=t{{ tile.tile_id }}_dataset"
+           hx-trigger="intersect once" hx-include="[name='t{{ tile.tile_id }}_dataset']" hx-swap="outerHTML">
+        <span class="loading loading-spinner loading-xs" aria-label="Loading"></span>
+      </div>
+    </div>
+    {% endif %}
+    <div x-show="from === 'query'" x-cloak class="flex flex-wrap items-center gap-2">
+      {% if note_queries %}
+      <select class="select select-sm min-w-0 flex-1" x-ref="queryValue" aria-label="A saved query's value"
+              title="The query and which of its numbers, e.g. Sales by mode — Sum of Sales">
+        {% for choice in note_queries %}<option value="{{ choice.query_id }}:{{ choice.value_key }}">{{ choice.label }}</option>{% endfor %}
+      </select>
+      <button type="button" class="btn btn-sm btn-primary" @click="addQuery($refs.queryValue)" title="Put this value where the cursor is">Insert</button>
+      {% else %}
+      <p class="text-sm text-base-content/60">No saved queries with numbers yet. Save a query first.</p>
+      {% endif %}
     </div>
   </div>
   {% endif %}

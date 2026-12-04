@@ -92,6 +92,7 @@ the drag script sets its row when the block lands in another row.
           <label class="flex items-center gap-2 text-sm" title="How many lines to show: the largest first number first">Lines to show
             <input type="number" name="t{{ tile.tile_id }}_lines" value="{{ tile.line_count }}" min="1" max="{{ max_lines }}" class="input input-sm w-20">
           </label>
+          {% if t.source_text %}<p class="text-xs font-medium" title="Where this card's numbers come from">{{ t.source_text }}</p>{% endif %}
           <p class="text-xs text-base-content/60">To change the numbers, remove this card and add a new one.</p>
           {% else %}
           {% include "my_insights/partials/note_editor.html" %}

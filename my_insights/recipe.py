@@ -143,7 +143,7 @@ def to_recipe(workspace: Workspace, name: str, keep_secrets: bool = True) -> dic
             "dashboards": [
                 {
                     "name": d.name,
-                    "tiles": [dataclasses.asdict(t) for t in d.tiles],
+                    "tiles": [_tile_for_recipe(workspace, t) for t in d.tiles],
                     "filters": [dataclasses.asdict(f) for f in d.filters],
                     "next_tile_id": d.next_tile_id,
                     "tabs": [dataclasses.asdict(t) for t in d.tabs],  # none: an old recipe
@@ -152,6 +152,18 @@ def to_recipe(workspace: Workspace, name: str, keep_secrets: bool = True) -> dic
                 for d in workspace.dashboards.values()
             ],
         }
+
+
+def _tile_for_recipe(workspace: Workspace, tile) -> dict:
+    """A tile as JSON. A note value whose saved query was removed is left out (it shows ⚠
+    on the page), so the recipe still loads."""
+    data = dataclasses.asdict(tile)
+    data["values"] = [
+        value
+        for value in data["values"]
+        if value.get("query_id") is None or value["query_id"] in workspace.queries
+    ]
+    return data
 
 
 def _in_build_order(workspace: Workspace) -> list:
@@ -253,7 +265,11 @@ def _card_fields(workspace, tile) -> set[str]:
     """The fields a card, multi-row card or note reads from its dataset (a note: its
     inserted values and the {Measure of Field} typed in its text)."""
     if tile.kind == "note":
-        values = [v for v in note_values(workspace, tile).values() if not isinstance(v, str)]
+        values = [  # a saved query's value reads that query's fields, not the note's dataset
+            v
+            for v in note_values(workspace, tile).values()
+            if not isinstance(v, str) and v.query_id is None
+        ]
         filters = [item for value in values for item in value.filters]
     elif tile.kind in NUMBER_KINDS and tile.source == "dataset":
         values, filters = tile.values, tile.filters
@@ -449,6 +465,11 @@ def _check(data: dict) -> dict:
                 raise _Bad(f"{where} has a tile of unknown kind “{tile.kind}”.")
             _key(tile.value_key, where, empty=True)
             for value in tile.values:
+                if value.query_id is not None:
+                    if value.query_id not in queries:
+                        raise _Bad(f"{where} has a note value from a query not in the recipe.")
+                    _key(value.value_key, where)
+                    continue
                 value.agg = value.agg if value.agg in AGGREGATIONS else "count"
                 if value.number_format not in querying.FORMAT_KEYS:
                     value.number_format = ""
@@ -541,6 +562,8 @@ def _clean_chart(chart, where: str) -> None:
     chart.chart_type = chart.chart_type if chart.chart_type in charting.CHART_TYPES else "column"
     chart.theme = chart.theme if chart.theme in charting.THEMES else "default"
     chart.sort = chart.sort if chart.sort in charting.SORTS else ""
+    chart.number_style = chart.number_style if chart.number_style in charting.NUMBER_STYLES else ""
+    chart.decimals = chart.decimals if chart.decimals in charting.DECIMALS else None
     if chart.top_n is not None and not 0 < chart.top_n <= charting.MAX_TOP:
         chart.top_n = None
     for key in [chart.x, chart.series, *chart.hidden, *chart.names]:
@@ -974,6 +997,10 @@ def _build_all(workspace: Workspace, recipe: dict, matches: dict, built: _Built)
                 tile.dataset_id = dataset_ids.get(tile.dataset_id)
             tile.chart_id = chart_ids.get(tile.chart_id) if tile.chart_id is not None else None
             tile.query_id = query_ids.get(tile.query_id) if tile.query_id is not None else None
+            for value in tile.values:  # a note's values from saved queries
+                if value.query_id is not None:
+                    value.query_id = query_ids.get(value.query_id)
+            tile.values = [v for v in tile.values if not (v.value_key and v.query_id is None)]
         workspace.dashboards[new.dashboard_id] = new
         built.dashboards.append(new.dashboard_id)
 

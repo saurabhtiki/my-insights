@@ -1,106 +1,95 @@
-# Plan: Phase C, Ask AI with `@`
+# Plan: Phase D1, Upload & transform
 
-Status: **done (2026-12-04)**: 28 tests in `tests/test_phase_c.py`, 954 in all; `/code-review` done and fixed; checked in the browser.
-Earlier plans: B2 in `plan_phase_b2.md`, B1 in `plan_phase_b1.md`, Phase A in `plan_phase_a.md`.
+Status: **built (2026-12-04)**: 21 tests in `tests/test_phase_d1.py`, 1004 in all; transform-data 1181
+(pushed, `9360c03`); FinData 319 with the new transform-data. `/code-review` done and its 9 findings fixed.
+Still to do: the browser check.
+Earlier plans: C2 in `plan_phase_c2.md`, C in `plan_phase_c.md`, B2 in `plan_phase_b2.md`, B1 in `plan_phase_b1.md`, A in `plan_phase_a.md`.
 
-Build order: A (done) → B1 (done) → B2 (done) → **C** (this) → D Upload reuses transform-data.
+Build order: A → B1 → B2 → C → C2 (all done) → **D1** (this) → D2 recipes replay the transform next month.
 
 ## Why
-Today you tick datasets in checkboxes, then type the question. The AI sometimes picks the wrong column
-("Net Amt" when you meant "Amount"). With `@` you point at the exact dataset and field while typing:
+Step 1 loads a file, an API or a database straight in. Messy data can't be cleaned there:
+a title above the header, a `Total` row at the bottom, `N/A` in a number column, two files to join first.
+Transform Data (our sister add-on) already does all of that. D1 makes it a door into My Insights:
 
-> Total `@sales.Amount` by `@sales.Branch` for this year
+> Step 1 → **Upload & transform** → Transform Data opens → add `sales.xlsx` + `customers.csv` (or a database / API)
+> → steps: join on Customer ID, `Profit = [Sales] - [Cost]` → tick `sales_clean` and `customers`
+> → **Send to My Insights** → both are datasets in Step 1 → queries, charts, dashboards as usual.
 
-## C1. The `@` list (one, shared by every AI box)
-- Typing `@` opens a small list under the box: **datasets** first.
-  Typing `@sales.` lists that dataset's **fields** (# number, Aa text, 📅 date, ƒ calculated).
-- Filters as you type ("amo" → Amount), at most 20 lines.
-- Keys: ↑ ↓ move, Enter or Tab picks, Esc closes. Tapping works on a phone.
-- A pick writes plain text into the box: `@sales.Amount `. Names with spaces or dots get quotes:
-  `@"sales 2024"."Net Amt"`. The text can be typed or deleted by hand like any text.
-- It works with no AI set up too (the box then says, as today, to save the address, key and model first).
+## Decisions (grill, confirmed)
+1. A **4th tab** in Step 1 beside Upload files / From API / From database. Today's direct upload is **unchanged**.
+2. Transform Data hands back **several tables**, picked with ticks. This is a change in the transform-data repo;
+   FinData's one-table hand-off keeps working as it is.
+3. Inside Transform Data every source is offered: **files, database, web API**.
+4. **Change steps later**: a dataset that came from Transform Data shows **Change steps**. You pick the raw files again,
+   Transform Data opens with the steps ready, you edit, Send, and the datasets are **replaced under the same names**,
+   so queries, charts and dashboards keep working. Raw files are not kept in memory.
+5. **Optional install**: `uv add "my-insights[transform]"` (brings transform-data, data-core and pandas).
+   The tab shows only when it is installed and `ALLOW_TRANSFORM` is on (default on).
+6. **D2 (next)**: recipes replay it next month. Transform Data's recipe learns each input's source
+   (database / API connection, header row, rows skipped at the bottom, odd-value choices; same "blank secrets" rule).
+   My Insights' recipe carries it. Apply runs the steps silently and opens Transform Data only if a step fails.
+7. Dropped: the row picker / odd values inside My Insights' own upload (Transform Data's upload already has them).
 
-## C2. Where it works
-| Box | What `@` lists | What a mention does |
-|---|---|---|
-| Ask AI page: **Question** | datasets, fields | The AI sees only the mentioned datasets. No `@` = all datasets. |
-| Ask AI page: **Notes for AI** | datasets, fields | Checked for typos only (e.g. `Item code = @sales."Item no"`). |
-| SQL screen: **✨ Ask AI to change it** | datasets, fields | The AI keeps the SQL's own tables, plus any new dataset mentioned (`also show @targets.Target`). |
-| New rule: **Notes** and **Describe the exception**, and rule **Refine** | datasets, fields | The **Main dataset** pick stays. Other mentioned datasets are the "also use" ones. |
-| Playbook **✨ With AI** | the flagged rows' columns only (`@amount`, `@group_value`) | Checked for typos only. |
+## D1.A transform-data repo (change there, push, then upgrade here)
+- `open_for_host(..., several=False, return_hook=None)`:
+  - `several=True`: the page shows **ticks** instead of the one-table list, pre-ticked with the recipe's outputs
+    (else the tables the steps made). Button: "Send 2 tables to My Insights".
+    The hook gets `{name: DataFrame}` and the recipe with `outputs` = the ticked names.
+    None ticked → "Tick at least one table to send."
+  - `return_hook`: a dotted path for this open only (falls back to `TRANSFORM_DATA["RETURN_HOOK"]`),
+    so My Insights and FinData can live on one site.
+  - `several=False`: exactly today's behaviour.
+- Opened with **no tables**: "Add data" (file / database / API) stays on the page in host mode, so the user can add
+  several sources. With a recipe's steps waiting, the page lists the input tables it still needs.
+- Tests there: several ticks → hook gets a dict; none ticked refused; one-table path unchanged; per-open hook used;
+  empty open shows Add data.
 
-Removed: the "Datasets for the AI" checkboxes (Ask AI page) and the "Also use" checkboxes (New rule).
-Coming to the Ask AI page from a dataset fills the question with `@sales ` instead of ticking its box.
+## D1.B my-insights
+- **Settings**: extra `transform`; `ALLOW_TRANSFORM = True`; tab shown only when `transform_data` is installed and in
+  `INSTALLED_APPS`. Demo installs it (`/transform/`), `DATA_CORE` limits copied from `MY_INSIGHTS`, Tailwind scans its templates.
+- **`transform_link.py`**:
+  - `open_transform(request, recipe=None, replacing=())` opens Transform Data empty, for "My Insights", several tables.
+  - `take_tables(request, recipe, tables, context)` (the hook): each table → a dataset through the normal loader
+    (`write_raw` + `_build_dataset`, column types from the table, an empty table is kept). All or nothing.
+    Too big / out of memory → the message shows on the Transform Data page and nothing is added.
+    A name that came from the same transform is **replaced in place** (`swap_in_fresh`); another name is new
+    (a clash with unrelated data gives "sales (2)"). Exceptions rules run after. Message:
+    "Loaded from Transform Data: sales_clean (1,240 rows), customers (85 rows)".
+  - Each dataset remembers the transform's steps (`TransformSource`: the recipe, no data).
+- **Screens**: Step 1 tab **Upload & transform** (what happens + example, button **Open Transform Data**).
+  Dataset card: badge **🔧 Transform Data** (tooltip: number of steps) and **Change steps**
+  (tooltip: "Pick the raw files again; the steps open ready to edit").
+- **Recipes**: in D1 these are saved like normal uploaded datasets (match screen as today). Replay is D2.
+- **Docs**: `project.md` item 1, `user_guide.html`, README (install + settings).
 
-## C3. What the AI is told
-- The mentioned datasets' full column lists, as today (it may need a date column for "this year").
-- One extra line with the question: `(The user means these exact columns: "sales"."Amount", "sales"."Branch")`.
-- The "send 5 sample rows" list stays as is (all datasets' columns). Only mentioned datasets are sent.
-
-## C4. Typos
-- A mention that matches nothing stops the send and says why, with a guess:
-  `No dataset "sale". Did you mean @sales?` · `No field "Amout" in sales. Did you mean @sales.Amount?`
-- The typed text is kept so it can be fixed. Names match without caring about upper/lower case.
-- An email like `a@b.com` is not a mention (`@` must start a word).
-
-## Files (expected)
-- New `my_insights/mentions.py`: find mentions in text, match them to datasets / fields, the "did you mean",
-  the quoted token, the "exact columns" line, the list data for the page.
-- New `static/my_insights/js/mentions.js` (Alpine `mentionBox`) and `partials/mention_list.html` (the list).
-- `ai_views.py` (+ `ai_assist.py`): datasets from mentions; follow-up adds mentioned datasets; typo check.
-- `rule_views.py` (+ `rules.py`): "Also use" from mentions; refine adds them; typo check.
-- `task_views.py`: playbook typo check against the rule's columns.
-- Templates: `ai_question.html`, `ai_sql_followup.html`, `ai.html`, `rule_edit.html`, `rule_result.html`,
-  `playbook_editor.html`, and the base template for the script.
-- Docs: `docs/project.md` (item 7), `docs/user_guide.html`, README.
-
-## Tests (new file `tests/test_phase_c.py`)
-- **Finding mentions:** `@sales`, `@sales.Amount`, `@"sales 2024"."Net Amt"`, case does not matter;
-  `a@b.com` is not one; a mention at the very start and next to commas / brackets.
-- **Typos:** unknown dataset / field gives the right message with "Did you mean"; nothing is sent to the AI.
-- **Ask AI page:** only mentioned datasets reach the AI; no `@` = all; the exact-columns line is sent;
-  calculated fields can be mentioned; a notes typo is refused; coming from a dataset prefills `@name `.
-- **Follow-up:** keeps the SQL's tables; a new `@dataset` is added.
-- **Rules:** main + mentioned datasets are sent; refine adds a new mention; "also" checkboxes are gone.
-- **Playbook:** `@amount` is fine, `@amont` is refused with a guess.
-- **Page:** the list data (names, fields, icons) is on each page with an AI box; no data values in it.
-- Old tests that tick dataset or "also" boxes move to mentions; the full suite passes.
-
-## Not in C
-- Mentioning saved queries (`@Monthly sales`).
-- Coloured chips instead of plain text.
-- An Ask AI box on the Queries list page.
+## Tests (`tests/test_phase_d1.py`)
+- Tab only when installed + switched on; the URLs give 404 otherwise.
+- Open → Transform Data in host mode, empty, for "My Insights".
+- Two tables sent → two datasets with the right types (number, date, text, yes/no), rows and profile; an empty table kept.
+- Too many rows / memory → refused on the Transform Data page, nothing added.
+- Change steps → steps preloaded; sending again replaces in place: same id and name, a saved query and a dashboard
+  card still work, a removed column is noted.
+- Name clash with unrelated data → "sales (2)". Exceptions rules run after a send.
+- End to end through Transform Data's real pages: upload CSV → one step → tick 2 → Send.
+- Full suites pass (my-insights 954 + new, transform-data, FinData).
 
 ## Done when
-- All tests pass.
-- Checked in the demo browser: the list in each box, keys, quotes, a typo message, a phone width.
-- `/code-review` has been run and its findings fixed.
-- The "Current phase" line in `CLAUDE.md` has been updated.
+- All tests pass in the three repos.
+- Browser check: a messy Excel (title rows, Total, N/A) + a CSV → join + formula → Send 2 → query + dashboard card →
+  Change steps → edit → Send → the dashboard updates. Also at phone width.
+- `/code-review` run and fixed. "Current phase" in `CLAUDE.md` updated.
 
 ## Notes from the build
-- **One list** for every box: `partials/mention_script.html` (once per page, with the names as JSON),
-  `partials/mention_list.html` (the list) and `partials/mention_keys.html` (the box's key handlers).
-  No new JS file: the script sits in the page like the dashboard's.
-- **Total formulas** (e.g. `SUM([Amount]) / 100`) are not in the list and can't be mentioned: the AI is never told about them.
-- **Picking a dataset** writes `@sales `. Typing `.` after it lists its fields.
-- The AI's instructions now say what `@sales.Amount` means. The "exact columns" line goes with the message only:
-  it is not kept in a rule's saved prompt.
-- A broken `@` in Notes for AI also stops follow-ups, with "Fix the @ name in Notes for AI: …".
-- `static/css/tailwind.css` was rebuilt for the new classes.
+- Sent tables go through the normal loader, so types are worked out from the values, as for a file
+  (a column of `001`-style codes stays text). Blank rows are skipped, as for a file.
+- The tab also needs Transform Data's URLs; without them it is hidden.
+- The demo gives Transform Data its own memory budget (150 MB) next to My Insights' (350 MB).
+- `my-insights[transform]` points straight at GitHub (a host's install doesn't read our `[tool.uv.sources]`).
 
 ## Review fixes (after /code-review)
-- **Plain `@` words stay text**: `emails ending @gmail.com`, `sold @50 each` are sent as they are.
-  An unknown name is a typo only when it is close to a real one (`@sale` → "Did you mean @sales?") or is in quotes (`@"zzz"`).
-- **Notes for AI** are checked only where they can be fixed (Ask AI page, New rule form). Old notes no longer block a follow-up.
-- **Rule Refine**: a newly mentioned dataset is kept only after the AI answers (a failed send leaves the draft as it was).
-- Quoted names with two spaces in a row now match (the raw question is read, not the tidied one).
-- A dash right after a name is not part of it: `@sales.Amount-@sales.Discount`.
-- Playbook: `@amount.totl` is checked as a whole name, so the typo is caught.
-- The SQL screen builds the list only on the full page, not on every Run.
-- The "mention other data" hint on New rule shows only when there is other data.
-
-## Browser check (2026-12-04)
-Checked with a stand-in AI service, at desktop and phone width (390 px): the list in every box (Ask AI question and notes,
-SQL follow-up, New rule, Refine, Playbook), ↑ ↓ / Enter / Tab / Esc, tapping, quoted names, typo messages, what reaches the AI.
-- **Fix:** a mention typed in full (e.g. `@"sales 2024"."Net Amt"`) left the list open with that one name, covering the
-  ✨ button below the box. The list now closes when the only name left is the one typed.
+- A table with no columns: "“x”: It has no columns." instead of a database error.
+- A table not ticked on Change steps keeps the **newest** steps, so opening it later can't undo newer edits.
+- A table of only blank rows is kept (0 rows, its types) instead of refused with "file" wording.
+- Errors name the table (`“sales”`), never the temporary `sales (new)`.
+- Http404s are logged; the badge tooltip mentions Change steps only when the button is there.

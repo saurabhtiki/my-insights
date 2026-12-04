@@ -119,6 +119,15 @@ switching tabs keeps them. Every change redraws the chart, like the query boxes.
           <label class="flex items-center gap-2" title="Write each number on the chart (pie: the number and its share)">
             <input type="checkbox" name="chart_labels" value="1" class="toggle toggle-xs" {% if chart.labels %}checked{% endif %}> Numbers on chart
           </label>
+          <select name="chart_number_style" class="select select-xs w-full" aria-label="Number format"
+                  title="How numbers on the chart and its axis look. Hovering always shows the full number. ₹ and % stay as they are.">
+            {% for key, label, example in chart_number_styles %}<option value="{{ key }}" title="{{ example }}" {% if key == chart.number_style %}selected{% endif %}>{{ label }}{% if key %} · {{ example }}{% endif %}</option>{% endfor %}
+          </select>
+          <select name="chart_decimals" class="select select-xs w-full" aria-label="Decimals"
+                  title="Digits after the point, e.g. 2 → 12.35 L. Auto: 1 for K, 2 for L, Cr and M; Full keeps the value's own.">
+            <option value="" {% if chart.decimals is None %}selected{% endif %}>Decimals: auto</option>
+            {% for count in chart_decimals %}<option value="{{ count }}" {% if chart.decimals == count %}selected{% endif %}>{{ count }} decimal{{ count|pluralize }}</option>{% endfor %}
+          </select>
           {% if chart_stacked %}
           <label class="col-span-2 flex items-center gap-2" title="Each bar adds up to 100%, showing each part's share instead of the amount">
             <input type="checkbox" name="chart_percent" value="1" class="toggle toggle-xs" {% if chart.percent %}checked{% endif %}> 100% stacked

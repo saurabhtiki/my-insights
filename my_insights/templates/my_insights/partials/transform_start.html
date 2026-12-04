@@ -1,0 +1,32 @@
+{# "Upload & transform": open Transform Data; the finished tables come back as datasets (transform_link.py). #}
+<form id="transform-form" x-show="source === 'transform'" x-cloak class="card card-border bg-base-100"
+      method="post" action="{% url 'my_insights:transform_start' %}">
+  {% csrf_token %}
+  <div class="card-body gap-5">
+    <div>
+      <h2 class="card-title text-base">Clean and combine first, then explore</h2>
+      <p class="text-sm text-base-content/70">For messy files (a title above the headers, a Total row, “N/A” in a number column) or data that needs joining before you start.</p>
+    </div>
+    <ol class="grid gap-3 sm:grid-cols-3">
+      <li class="rounded-box bg-base-200 p-3 text-sm">
+        <span class="badge badge-primary badge-sm mb-1">1</span>
+        <b class="block">Add your data</b>
+        <span class="text-base-content/70">Files, a database or a web API, in Transform Data.</span>
+      </li>
+      <li class="rounded-box bg-base-200 p-3 text-sm">
+        <span class="badge badge-primary badge-sm mb-1">2</span>
+        <b class="block">Clean &amp; combine</b>
+        <span class="text-base-content/70">Pick the header row, fix odd values, join, add <code>[Sales] - [Cost]</code>…</span>
+      </li>
+      <li class="rounded-box bg-base-200 p-3 text-sm">
+        <span class="badge badge-primary badge-sm mb-1">3</span>
+        <b class="block">Send here</b>
+        <span class="text-base-content/70">Tick the finished tables. Each becomes a dataset below.</span>
+      </li>
+    </ol>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <p class="text-xs text-base-content/60">Example: <i>sales.xlsx</i> + <i>customers.csv</i> → join on Customer ID → send <i>sales_clean</i>. To change the steps later, use <b>Change steps</b> on the dataset.</p>
+      <button type="submit" class="btn btn-primary" title="Open Transform Data. Its earlier unsent work, if any, is replaced.">Open Transform Data →</button>
+    </div>
+  </div>
+</form>

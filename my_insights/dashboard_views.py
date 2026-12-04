@@ -91,17 +91,31 @@ def _block_item(workspace, tile, edit: bool, names_by_dataset: dict) -> dict:
         "fields": json.dumps(fields),
         "prefix": f"t{tile.tile_id}_",  # its form fields, e.g. t3_color
     }
+    if edit and tile.kind == "multi_card":  # its ✎ box says where the numbers come from
+        query = workspace.queries.get(tile.query_id) if tile.source == "query" else None
+        dataset = workspace.datasets.get(tile.dataset_id) if tile.source == "dataset" else None
+        item["source_text"] = (
+            f"From saved query: {query.name}"
+            if query
+            else f"From dataset: {dataset.name}"
+            if dataset
+            else ""
+        )
     if edit and tile.kind == "note":
         item["values_json"] = json.dumps([dataclasses.asdict(value) for value in tile.values])
     return item
 
 
 def _grid_context(workspace, dashboard, edit: bool, tab, problem: str = "") -> dict:
-    """The open tab's rows and blocks."""
+    """The open tab's rows and blocks. Rows of Filter blocks are left out: those show in
+    the filter panel."""
+    dash.fix_layout(dashboard)
     by_id = {tile.tile_id: tile for tile in dashboard.tiles}
     names_by_dataset: dict[int, list[str]] = {}  # each dataset's field names, worked out once
     rows = []
     for row in tab.rows:
+        if dash.is_filter_row(dashboard, row):
+            continue
         items = [
             _block_item(workspace, by_id[i], edit, names_by_dataset)
             for i in row.tile_ids
@@ -122,7 +136,9 @@ def _grid_context(workspace, dashboard, edit: bool, tab, problem: str = "") -> d
             {
                 "tab": item,
                 "flags": dash.has_flags(dashboard, item),
-                "blocks": len(dash.tab_tile_ids(item)),
+                "blocks": sum(  # tab filters show in the filter panel, not as blocks
+                    1 for i in dash.tab_tile_ids(item) if i in by_id and by_id[i].kind != "filter"
+                ),
             }
             for item in dashboard.tabs
         ],
@@ -138,6 +154,8 @@ def _grid_context(workspace, dashboard, edit: bool, tab, problem: str = "") -> d
         ],
         "tones": list(dash.TONES.items()),
         "note_datasets": sorted(workspace.datasets.values(), key=lambda d: d.name.casefold()),
+        # only the note editor (Edit mode) lists them; an SQL query is checked to list them
+        "note_queries": dash.note_query_choices(workspace) if edit else [],
         "max_note_values": dash.MAX_NOTE_VALUES,
         "max_lines": dash.MAX_LINES,
         "exceptions_on": conf.get("ALLOW_EXCEPTIONS"),
@@ -166,14 +184,23 @@ def _filter_row(item: FilterItem, fields: dict) -> dict:
     return row
 
 
-def _filter_context(workspace, dashboard, problem: str = "", edit: bool = False) -> dict:
+def _filter_context(workspace, dashboard, problem: str = "", edit: bool = False, tab=None) -> dict:
+    """The filter panel: the common filters, and (with `tab`) that tab's own filters."""
     fields = dash.dashboard_fields(workspace, dashboard)
+    tab_ids = set(dash.tab_tile_ids(tab))
+    tab_filters = [
+        {"tile": tile, "f": _filter_row(tile.filter, fields) if tile.filter else None}
+        for tile in dashboard.tiles
+        if tile.kind == "filter" and tile.tile_id in tab_ids
+    ]
     return {
         "dashboard": dashboard,
         "edit": edit,  # only Edit mode adds or removes filters
         "filter_rows": [_filter_row(item, fields) for item in dashboard.filters],
         "filter_fields": list(fields.values()),
         "filter_problem": problem,
+        "tab_filters": tab_filters,
+        "filter_count": len(dashboard.filters) + len(tab_filters),  # the Filters button's badge
     }
 
 
@@ -188,12 +215,12 @@ def _page(request, workspace, dashboard, edit: bool, tab=None, **extra):
         step="dashboards",
         **(
             _grid_context(workspace, dashboard, edit, tab)
-            | _filter_context(workspace, dashboard, edit=edit)
+            | _filter_context(workspace, dashboard, edit=edit, tab=tab)
         ),
-        tile_kinds=[
+        tile_kinds=[  # a tab's filters are added in the filter panel, not as a block
             (key, *values)
             for key, values in dash.TILE_KINDS.items()
-            if key not in dash.FLAG_KINDS or conf.get("ALLOW_EXCEPTIONS")
+            if key != "filter" and (key not in dash.FLAG_KINDS or conf.get("ALLOW_EXCEPTIONS"))
         ],
         charts=sorted(workspace.charts.values(), key=lambda chart: chart.name.casefold()),
         queries=sorted(workspace.queries.values(), key=lambda query: query.name.casefold()),
@@ -780,7 +807,10 @@ def note_preview(request, dashboard_id: int, tile_id: int):
         dataset = workspace.datasets.get(_number(request.POST.get(prefix + "dataset")))
         for label in dash.note_tokens(text):
             problem = ""
-            if label not in labels:
+            typed_query = None if label in labels else dash.parse_query_token(workspace, label)
+            if typed_query is not None:
+                problem = typed_query[1]
+            elif label not in labels:
                 if not dash.is_value_like(label, dataset):
                     continue  # e.g. {customer_id}: stays text
                 if dataset is None:
@@ -812,6 +842,8 @@ def tile_remove(request, dashboard_id: int, tile_id: int):
         tab = dash.tab_of(dashboard, tile_id) or _open_tab(dashboard, request.POST.get("tab"))
         dash.remove_tiles(dashboard, [tile_id])
         logger.info("Tile %s removed from dashboard %s", tile_id, dashboard_id)
+        if request.POST.get("panel"):  # a tab filter's ✕ in the filter panel: draw the page again
+            return _go(request, _dashboard_url(dashboard, edit=True, tab=tab))
         return _grid(request, workspace, dashboard, tab)
 
 
