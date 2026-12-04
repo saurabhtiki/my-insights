@@ -81,12 +81,17 @@ def _resolve(host: str) -> list[str]:
 
 def check_host(url: str) -> None:
     """Refuse a host that points inside the network, when API_BLOCK_INTERNAL is on."""
+    _checked_addresses((urlsplit(url).hostname or "").lower())
+
+
+def _checked_addresses(host: str) -> list[str] | None:
+    """The host's addresses, all checked. None: not checked (switched off, or the host is
+    in API_ALLOWED_HOSTS). Raises ApiFailed."""
     if not conf.get("API_BLOCK_INTERNAL"):
-        return
-    host = (urlsplit(url).hostname or "").lower()
+        return None
     allowed = {name.lower() for name in conf.get("API_ALLOWED_HOSTS")}
     if host in allowed:
-        return
+        return None
     try:
         addresses = _resolve(host)
     except (socket.gaierror, UnicodeError) as error:
@@ -100,6 +105,61 @@ def check_host(url: str) -> None:
                 f"“{host}” is an address inside the network or on this server, which is "
                 "not allowed. Ask the administrator to add it to API_ALLOWED_HOSTS."
             )
+    return addresses
+
+
+def _checked_connect(address, *args, **kwargs):
+    """Connect to an address that was just checked, not to the host name: a second look-up
+    could give a different answer (DNS rebinding: "public" for the check, "internal" now)."""
+    host, port = address
+    checked = _checked_addresses(host.lower())
+    if not checked:
+        return socket.create_connection(address, *args, **kwargs)
+    last_error = None
+    for ip in checked:  # like a connection by name: the next address when one fails
+        try:
+            return socket.create_connection((ip, port), *args, **kwargs)
+        except OSError as error:
+            last_error = error
+    raise last_error
+
+
+class _CheckedHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _checked_connect  # what connect() opens the socket with
+
+
+class _CheckedHTTPSConnection(http.client.HTTPSConnection):
+    """The certificate is still checked against the host name (server_hostname)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _checked_connect
+
+
+def _proxied(request) -> bool:
+    """Sent through a proxy (HTTP(S)_PROXY): the proxy connects, so the address was checked
+    by name only (as before), and the proxy itself may be inside the network.
+    shortcut: the proxy looks the name up again itself, so DNS rebinding is not caught there;
+    refusing proxies would break sites that must use one."""
+    return request.has_proxy() or bool(request._tunnel_host)
+
+
+class CheckedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(
+            http.client.HTTPConnection if _proxied(req) else _CheckedHTTPConnection, req
+        )
+
+
+class CheckedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(
+            http.client.HTTPSConnection if _proxied(req) else _CheckedHTTPSConnection,
+            req,
+            context=self._context,
+        )
 
 
 class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
@@ -107,14 +167,14 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
         if urlsplit(newurl).scheme not in ("http", "https"):
             raise ApiFailed("The API redirected to an address that is not http(s).")
         check_host(newurl)  # a redirect may not lead inside the network either
-        # shortcut: the address is checked, then looked up again when connecting; a server
-        # that changes its DNS answer in between (DNS rebinding) is not caught.
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _open(request, timeout):
     """Send the request (replaced in tests)."""
-    return urllib.request.build_opener(_CheckedRedirects).open(request, timeout=timeout)
+    return urllib.request.build_opener(
+        _CheckedRedirects, CheckedHTTPHandler, CheckedHTTPSHandler
+    ).open(request, timeout=timeout)
 
 
 def fetch_json(source: ApiSource) -> bytes:

@@ -147,7 +147,7 @@ def test_recipe_that_is_not_bytes_or_text_is_refused():
 
 @pytest.fixture
 def codes(workspace):
-    data = csv_bytes("Code,Qty", '"100%",1', "1000,2", "A_B,3", "AxB,4", "\"it's\",5", "plain,6")
+    data = csv_bytes("Code,Qty", '"100%",1', "1000,2", "A_B,3", "AxB,4", '"it\'s",5', "plain,6")
     return workspace, load_file(workspace, "codes.csv", data)[0]
 
 

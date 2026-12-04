@@ -40,7 +40,9 @@ def test_symbol_only_headers_load_as_typed(workspace):
 
 @pytest.mark.parametrize("header", ["select", "order", 'Sales"; DROP TABLE x;--', "a b'c"])
 def test_sql_looking_header_loads_and_can_be_queried(workspace, header):
-    [dataset] = load_file(workspace, "q.csv", csv_bytes(f'"{header.replace(chr(34), chr(34) * 2)}",Qty', "1,5", "2,7"))
+    [dataset] = load_file(
+        workspace, "q.csv", csv_bytes(f'"{header.replace(chr(34), chr(34) * 2)}",Qty', "1,5", "2,7")
+    )
     assert header in names(dataset)
     spec = QuerySpec(dataset.dataset_id, [], [ValueItem("v1", header, "sum")], [], [], None)
     plan = querying.plan_query(spec, dataset)

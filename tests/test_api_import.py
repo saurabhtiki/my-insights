@@ -5,6 +5,7 @@ import http.client
 import io
 import json
 import urllib.error
+import urllib.request
 
 import pytest
 from django.urls import reverse
@@ -285,3 +286,71 @@ def test_several_lists_import_and_refresh_together(client, monkeypatch):
     assert "“sales – orders”: Not in the latest API reply" in text and main.row_count == 1
     assert "New list “data.staff” added as “sales – staff”" in text
     assert len(workspace.datasets) == 4
+
+
+# ---------- DNS rebinding (phase T1): connect to the address that was checked ----------
+
+
+class FakeNetwork:
+    """The look-up answers `answers` in turn (the last one repeats); connections are recorded
+    and then fail, so nothing leaves the machine."""
+
+    def __init__(self, monkeypatch, *answers):
+        self.answers = list(answers)
+        self.connected = []
+        monkeypatch.setattr(api_import, "_resolve", self.resolve)
+        monkeypatch.setattr(api_import.socket, "create_connection", self.connect)
+        monkeypatch.setattr(urllib.request, "getproxies", dict)  # no proxy from the machine
+
+    def resolve(self, host):
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+    def connect(self, address, *args, **kwargs):
+        self.connected.append(address)
+        raise ConnectionRefusedError("test: no network")
+
+
+@pytest.mark.parametrize(
+    ("url", "port"), [("http://api.example.com/x", 80), ("https://api.example.com/x", 443)]
+)
+def test_connects_to_the_checked_address_not_the_name(monkeypatch, url, port):
+    network = FakeNetwork(monkeypatch, [PUBLIC_IP])
+    with insights_settings(API_BLOCK_INTERNAL=True), pytest.raises(ApiFailed):
+        fetch_json(ApiSource(url))
+    assert network.connected == [(PUBLIC_IP, port)]
+
+
+def test_a_host_that_turns_internal_after_the_check_is_refused(monkeypatch):
+    network = FakeNetwork(monkeypatch, [PUBLIC_IP], ["127.0.0.1"])
+    with (
+        insights_settings(API_BLOCK_INTERNAL=True),
+        pytest.raises(ApiFailed, match="inside the network"),
+    ):
+        fetch_json(ApiSource("http://rebind.example.com/x"))
+    assert network.connected == []
+
+
+def test_allowed_hosts_connect_by_name(monkeypatch):
+    network = FakeNetwork(monkeypatch, ["10.0.0.12"])
+    with (
+        insights_settings(API_BLOCK_INTERNAL=True, API_ALLOWED_HOSTS=["erp.local"]),
+        pytest.raises(ApiFailed),
+    ):
+        fetch_json(ApiSource("http://erp.local/api"))
+    assert network.connected == [("erp.local", 80)]
+
+
+def test_through_a_proxy_the_proxy_connects(monkeypatch):
+    network = FakeNetwork(monkeypatch, [PUBLIC_IP])
+    monkeypatch.setattr(urllib.request, "getproxies", lambda: {"http": "http://proxy.local:3128"})
+    with insights_settings(API_BLOCK_INTERNAL=True), pytest.raises(ApiFailed):
+        fetch_json(ApiSource("http://api.example.com/x"))
+    assert network.connected == [("proxy.local", 3128)]
+
+
+def test_every_checked_address_is_tried_in_turn(monkeypatch):
+    """An IPv6 address first with no IPv6 route: the next (IPv4) address is used."""
+    network = FakeNetwork(monkeypatch, ["2606:2800:220:1::1", PUBLIC_IP])
+    with insights_settings(API_BLOCK_INTERNAL=True), pytest.raises(ApiFailed):
+        fetch_json(ApiSource("http://api.example.com/x"))
+    assert network.connected == [("2606:2800:220:1::1", 80), (PUBLIC_IP, 80)]

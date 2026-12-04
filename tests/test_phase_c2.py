@@ -482,7 +482,11 @@ def test_the_demo_css_has_every_class_the_dashboard_uses():
     css = (root / "static" / "css" / "tailwind.css").read_text(encoding="utf-8")
     parts = root / "my_insights" / "templates" / "my_insights"
     missing = set()
-    for name in ("dashboard.html", "partials/dashboard_filter_panel.html", "partials/dashboard_filters.html"):
+    for name in (
+        "dashboard.html",
+        "partials/dashboard_filter_panel.html",
+        "partials/dashboard_filters.html",
+    ):
         text = (parts / name).read_text(encoding="utf-8")
         for attr in re.findall(r'\bclass="([^"{]*)"', text):
             for cls in attr.split():
@@ -496,7 +500,12 @@ def test_a_note_picker_sends_its_own_fields(client):
     """htmx 2 does not read "this" inside a list of selectors: "this, [name=…]" sent only the
     dataset, so a note's field / measure picks were lost on every redraw and on Insert."""
     _workspace, sales_set = upload(client)
-    args = {"mode": "note", "prefix": "n4_", "dataset_field": "t4_dataset", "t4_dataset": sales_set.dataset_id}
+    args = {
+        "mode": "note",
+        "prefix": "n4_",
+        "dataset_field": "t4_dataset",
+        "t4_dataset": sales_set.dataset_id,
+    }
     page = client.get(url("value_picker"), args).content.decode()
     includes = re.findall(r'hx-include="([^"]*)"', page)
     lists = [found for found in includes if "," in found]

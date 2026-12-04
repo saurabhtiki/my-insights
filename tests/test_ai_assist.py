@@ -372,3 +372,17 @@ def test_follow_up_on_a_saved_query_keeps_it_and_its_tables(ready, fake):
     ask(ready, "top 1 only", **{"from": "query", "sql": SQL, "tables": tables, "query_id": "7"})
     [draft] = workspace.ai_drafts.values()
     assert draft.spec.tables == {"sales": sales.dataset_id} and draft.query_id == 7
+
+
+def test_ai_service_that_turns_internal_after_the_check_is_refused(monkeypatch):
+    """DNS rebinding (phase T1): the address is checked again when connecting."""
+    answers = [[PUBLIC_IP], ["10.0.0.5"]]
+    monkeypatch.setattr(
+        api_import, "_resolve", lambda host: answers.pop(0) if len(answers) > 1 else answers[0]
+    )
+    monkeypatch.setattr(urllib.request, "getproxies", dict)
+    with (
+        insights_settings(API_BLOCK_INTERNAL=True),
+        pytest.raises(AiError, match=r"inside the network.*also used for the AI service"),
+    ):
+        ai_assist._call(AiSettings("https://ai.example.com/v1", KEY, "m"), "/models", None, 1000)

@@ -1,6 +1,6 @@
 # My Insights
 Reusable Django add-on: upload CSV/Excel, explore, build queries/charts/dashboards. Shared rules: `../CLAUDE.md`.
-Scope: `docs/project.md`. Current plan: `docs/plan.md`.
+Scope: `docs/project.md`. Current plan: `docs/plan.md`; earlier ones in `docs/old_plans/`.
 
 # Current phase
-Phase D2 done (recipes replay the Transform Data steps on new raw files; 1021 tests, /code-review + browser check done).
+Phase T1 done (tidy-up: lint + format clean, API/AI connect to the checked address, old plans in docs/old_plans/; 1028 tests).

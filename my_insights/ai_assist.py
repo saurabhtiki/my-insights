@@ -98,7 +98,10 @@ def check_address(address: str) -> None:
     try:
         api_import.check_host(address)
     except ApiFailed as error:
-        raise AiError(str(error).replace("API_ALLOWED_HOSTS", "API_ALLOWED_HOSTS (AI)")) from error
+        raise AiError(str(error).replace("API_ALLOWED_HOSTS", ALLOWED_HOSTS_NOTE)) from error
+
+
+ALLOWED_HOSTS_NOTE = "API_ALLOWED_HOSTS (also used for the AI service)"
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -117,7 +120,9 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
 
 def _open(request, timeout):
     """Send the request (replaced in tests)."""
-    return urllib.request.build_opener(_NoRedirects).open(request, timeout=timeout)
+    return urllib.request.build_opener(
+        _NoRedirects, api_import.CheckedHTTPHandler, api_import.CheckedHTTPSHandler
+    ).open(request, timeout=timeout)
 
 
 def _call(settings: AiSettings, path: str, payload: dict | None, max_bytes: int) -> dict:
@@ -141,6 +146,8 @@ def _call(settings: AiSettings, path: str, payload: dict | None, max_bytes: int)
                 if size > max_bytes:
                     raise AiError("The AI service sent a reply that is too large.")
                 chunks.append(chunk)
+    except ApiFailed as error:  # its address now points inside the network
+        raise AiError(str(error).replace("API_ALLOWED_HOSTS", ALLOWED_HOSTS_NOTE)) from error
     except urllib.error.HTTPError as error:
         reason = STATUS_HELP.get(error.code) or (
             "its server had a problem: try again later" if error.code >= 500 else error.reason

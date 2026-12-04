@@ -9,7 +9,6 @@ from my_insights.workspace import (
     ChartSpec,
     FilterItem,
     GroupItem,
-    QuerySpec,
     ValueItem,
 )
 from tests.conftest import csv_bytes
@@ -85,13 +84,13 @@ def test_apostrophe_in_a_value_filter(staff):
         groups=[GroupItem("n", "Name")],
         filters=[FilterItem("f", "Name", "", "in", ["O'Brien"])],
     )
-    labels, rows, _, _ = run(workspace, dataset, spec)
+    _labels, rows, _, _ = run(workspace, dataset, spec)
     assert rows == [["O'Brien"]]
 
 
 def test_apostrophe_and_double_quote_inside_formula_text(staff):
     workspace, dataset = staff
-    values, _ = formula_values(workspace, dataset, "IF([Name] = \"O'Brien\", 1, 0)")
+    values, _ = formula_values(workspace, dataset, 'IF([Name] = "O\'Brien", 1, 0)')
     assert values == [0, 0, 1, 0]
 
 
@@ -179,9 +178,7 @@ def build(workspace, dataset, spec, chart):
 
 def test_chart_with_a_single_point_builds(workspace):
     [dataset] = load_file(workspace, "one.csv", csv_bytes("Item,Qty", "A,5"))
-    spec = spec_of(
-        dataset, groups=[GroupItem("i", "Item")], values=[ValueItem("q", "Qty", "sum")]
-    )
+    spec = spec_of(dataset, groups=[GroupItem("i", "Item")], values=[ValueItem("q", "Qty", "sum")])
     built = build(workspace, dataset, spec, ChartSpec("column", x="i"))
     assert built.option is not None or built.problems
 
@@ -189,9 +186,7 @@ def test_chart_with_a_single_point_builds(workspace):
 def test_pie_of_only_negative_numbers_builds_or_explains(workspace):
     data = csv_bytes("Item,Amt", "A,-10", "B,-20")
     [dataset] = load_file(workspace, "neg.csv", data)
-    spec = spec_of(
-        dataset, groups=[GroupItem("i", "Item")], values=[ValueItem("a", "Amt", "sum")]
-    )
+    spec = spec_of(dataset, groups=[GroupItem("i", "Item")], values=[ValueItem("a", "Amt", "sum")])
     built = build(workspace, dataset, spec, ChartSpec("pie", x="i"))
     assert built.option is not None or built.problems  # a chart or a reason, never a crash
 
