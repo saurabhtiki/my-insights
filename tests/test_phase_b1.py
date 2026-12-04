@@ -373,7 +373,7 @@ def flags(db):
     Flag.objects.create(rule=other, version=1, dataset_name="other", row_id="r5")
 
 
-def test_flag_blocks_show_this_dashboards_open_flags(client, flags):
+def test_flag_blocks_show_every_open_flag(client, flags):
     workspace, page_board = _client_board(client)
     dash.add_tile(page_board, "table", source="dataset", dataset_id=_sales(workspace))
     tab, _ = dash.add_flags_tab(page_board)
@@ -381,14 +381,14 @@ def test_flag_blocks_show_this_dashboards_open_flags(client, flags):
     html = client.get(
         url("dashboard_tile", page_board.dashboard_id, counts.tile_id), headers=HTMX
     ).content.decode()
-    assert "Open flags" in html and 'title="2 open high flags"' in html
+    assert "Open flags" in html and 'title="3 open high flags"' in html
     assert 'title="0 open medium flags"' in html and 'title="1 open low flag"' in html
     html = client.get(
         url("dashboard_tile", page_board.dashboard_id, rows.tile_id), headers=HTMX
     ).content.decode()
-    assert "r1" in html and "r3" in html and "r4" not in html and "r5" not in html
+    assert "r1" in html and "r3" in html and "r5" in html and "r4" not in html
     badge = client.get(url("dashboard_flag_badge", page_board.dashboard_id)).content.decode()
-    assert ">3</span>" in badge
+    assert ">4</span>" in badge
     page = client.get(url("dashboard", page_board.dashboard_id)).content.decode()
     assert "Exceptions &amp; Flags" in page
     assert url("dashboard_flag_badge", page_board.dashboard_id) in page
@@ -397,7 +397,7 @@ def test_flag_blocks_show_this_dashboards_open_flags(client, flags):
     html = client.get(
         url("dashboard_tile", page_board.dashboard_id, counts.tile_id), headers=HTMX
     ).content.decode()
-    assert "Filters not applied" in html and 'title="2 open high flags"' in html
+    assert "Filters not applied" in html and 'title="3 open high flags"' in html
 
 
 def test_the_flags_tab_can_be_deleted_and_added_back(client, flags):

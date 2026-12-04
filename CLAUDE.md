@@ -3,4 +3,4 @@ Reusable Django add-on: upload CSV/Excel, explore, build queries/charts/dashboar
 Scope: `docs/project.md`. Current plan: `docs/plan.md`; earlier ones in `docs/old_plans/`.
 
 # Current phase
-Phase T1 done (tidy-up: lint + format clean, API/AI connect to the checked address, old plans in docs/old_plans/; 1028 tests).
+Phase E1 built (check tabs, AI model box on Ask AI, select all flagged rows, All/Any filter boxes, dashboard shows all flags; 1044 tests). Browser check pending.

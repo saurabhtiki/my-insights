@@ -34,23 +34,27 @@
       },
     };
   }
-  // The "Only rows where" box: one line per test (column, test, value). Plain form fields,
-  // so the server reads them as lists: filter_column, filter_op, filter_a, filter_b.
+  // The "Only rows where" box: one line per test (column, test, value), each in "All of these
+  // must match" or "Any one of these". Plain form fields, read by the server as lists in page
+  // order: filter_column, filter_op, filter_a, filter_b, filter_group ("all" / "any").
   function checkFilters(configId) {
     const config = JSON.parse(document.getElementById(configId).textContent);
     return {
       columns: config.columns,
       ops: config.ops,
-      rows: config.rows.map((row) => ({ column: row.column, op: row.op, a: row.a || "", b: row.b || "" })),
+      rows: config.rows.map((row, index) => ({ id: index, column: row.column, op: row.op, a: row.a || "", b: row.b || "", any: !!row.any })),
+      next: config.rows.length,
+      inGroup(any) { return this.rows.filter((row) => row.any === any); },
+      remove(row) { this.rows.splice(this.rows.indexOf(row), 1); },
       kind(row) {
         const found = this.columns.find((column) => column.name === row.column);
         return found ? found.kind : "text";
       },
       opsFor(row) { return this.ops[this.kind(row)] || []; },
-      add() {
+      add(any = false) {
         const first = this.columns[0];
         if (!first) return;
-        this.rows.push({ column: first.name, op: (this.ops[first.kind] || [[""]])[0][0], a: "", b: "" });
+        this.rows.push({ id: this.next++, column: first.name, op: (this.ops[first.kind] || [[""]])[0][0], a: "", b: "", any });
       },
       changed(row) {
         const ops = this.opsFor(row);
@@ -235,35 +239,47 @@
 
       {{ filter_config|json_script:"check-filter-config" }}
       <fieldset class="rounded-box bg-base-200 p-3" x-data="checkFilters('check-filter-config')"
-                {% if check.kind == "custom" %}x-init="if (!rows.length) add()"{% endif %}>
+                {% if check.kind == "custom" %}x-init="if (!rows.length) add(false)"{% endif %}>
         <legend class="sr-only">{{ check.filter_label }}</legend>
         <div class="mb-2 flex flex-wrap items-center gap-2 text-sm">
           <span class="font-medium" title="{% if check.kind == 'custom' %}The tests a row must pass to be flagged{% else %}Check only the rows that pass these tests, e.g. Mode is one of Cash{% endif %}">{{ check.filter_label }}</span>
           {% if check.kind != "custom" %}<span class="text-base-content/50">(optional)</span>{% endif %}
-          <label class="label ml-auto cursor-pointer gap-1 text-xs" x-show="rows.length > 1" title="Ticked: passing any one test is enough (OR). Not ticked: every test must pass (AND).">
-            <input type="checkbox" name="filter_any" class="checkbox checkbox-xs"{% if form.filter_any %} checked{% endif %}> Any one is enough
-          </label>
         </div>
-        <ul class="space-y-1">
-          <template x-for="(row, index) in rows" :key="index">
-            <li class="flex flex-wrap items-center gap-2 rounded-field bg-base-100 px-2 py-1 text-sm">
-              <select name="filter_column" x-model="row.column" @change="changed(row)" class="select select-xs w-auto max-w-48" aria-label="Column">
-                <template x-for="column in columns" :key="column.name"><option :value="column.name" x-text="(column.calc ? 'ƒ ' : '') + column.name" :selected="column.name === row.column"></option></template>
-              </select>
-              <select name="filter_op" x-model="row.op" class="select select-xs w-auto" aria-label="Test">
-                <template x-for="op in opsFor(row)" :key="op[0]"><option :value="op[0]" x-text="op[1]" :selected="op[0] === row.op"></option></template>
-              </select>
-              <input name="filter_a" x-model="row.a" x-show="needsA(row)" :type="inputType(row)" class="input input-xs w-40"
-                     :placeholder="row.op === 'in' || row.op === 'not_in' ? 'e.g. Cash, Card' : (row.op === 'between' ? 'from' : 'value')"
-                     title="For “is one of”, separate the values with commas. Put a value that has a comma in double quotes, e.g. Pune, &quot;Mumbai, West&quot;" aria-label="Value">
-              <input name="filter_b" x-model="row.b" x-show="needsB(row)" :type="inputType(row)" class="input input-xs w-40" placeholder="to" aria-label="To">
-              <button type="button" class="btn btn-ghost btn-xs btn-square ml-auto" @click="rows.splice(index, 1)" title="Remove this test" aria-label="Remove">✕</button>
-            </li>
-          </template>
-        </ul>
-        <p class="text-xs text-base-content/60" x-show="!rows.length">No tests yet. Press “+ Add a test”, e.g. Amount &gt; 20000.</p>
-        <p class="mt-1 text-xs text-base-content/60" x-show="rows.length">Add more tests to narrow it down, e.g. Amount &gt; 20000 <b>and</b> Type is one of Payment.</p>
-        <button type="button" class="btn btn-xs mt-2" @click="add()" title="Add a test on another column. All tests must pass, unless you tick “Any one is enough”.">+ Add a test</button>
+        <template x-for="any in [false, true]" :key="String(any)">
+          <div class="mt-2 first:mt-0" x-show="!any || rows.length">
+            <p class="mb-1 text-xs font-semibold uppercase tracking-wide text-base-content/60"
+               :title="any ? 'At least one test here must pass (OR), e.g. Phone is blank or Email is blank' : 'Every test here must pass (AND), e.g. Status is Open and City is Pune'"
+               x-text="any ? 'Any one of these' : 'All of these must match'"></p>
+            <ul class="space-y-1">
+              <template x-for="row in inGroup(any)" :key="row.id">
+                <li class="flex flex-wrap items-center gap-2 rounded-field bg-base-100 px-2 py-1 text-sm">
+                  <input type="hidden" name="filter_group" :value="row.any ? 'any' : 'all'">
+                  <select name="filter_column" x-model="row.column" @change="changed(row)" class="select select-xs w-auto max-w-48" aria-label="Column">
+                    <template x-for="column in columns" :key="column.name"><option :value="column.name" x-text="(column.calc ? 'ƒ ' : '') + column.name" :selected="column.name === row.column"></option></template>
+                  </select>
+                  <select name="filter_op" x-model="row.op" class="select select-xs w-auto" aria-label="Test">
+                    <template x-for="op in opsFor(row)" :key="op[0]"><option :value="op[0]" x-text="op[1]" :selected="op[0] === row.op"></option></template>
+                  </select>
+                  <input name="filter_a" x-model="row.a" x-show="needsA(row)" :type="inputType(row)" class="input input-xs w-40"
+                         :placeholder="row.op === 'in' || row.op === 'not_in' ? 'e.g. Cash, Card' : (row.op === 'between' ? 'from' : 'value')"
+                         title="For “is one of”, separate the values with commas. Put a value that has a comma in double quotes, e.g. Pune, &quot;Mumbai, West&quot;" aria-label="Value">
+                  <input name="filter_b" x-model="row.b" x-show="needsB(row)" :type="inputType(row)" class="input input-xs w-40" placeholder="to" aria-label="To">
+                  <span class="ml-auto flex gap-1">
+                    <button type="button" class="btn btn-ghost btn-xs btn-square" @click="row.any = !row.any"
+                            :title="row.any ? 'Move to “All of these must match”' : 'Move to “Any one of these”'" aria-label="Move to the other box">⇄</button>
+                    <button type="button" class="btn btn-ghost btn-xs btn-square" @click="remove(row)" title="Remove this test" aria-label="Remove">✕</button>
+                  </span>
+                </li>
+              </template>
+            </ul>
+            <p class="text-xs text-base-content/60" x-show="!inGroup(any).length"
+               x-text="any ? 'None: the tests above are enough. Add one here for “this or that”, e.g. Phone is blank or Email is blank.' : (rows.length ? 'None: passing one test below is enough.' : 'No tests yet. Press “+ Add a test”, e.g. Amount &gt; 20000.')"></p>
+            <p class="text-xs text-warning" x-show="any && inGroup(true).length === 1" x-cloak>
+              With only one test here it must pass, like the tests above. Add a second one for “this or that”.</p>
+            <button type="button" class="btn btn-xs mt-1" @click="add(any)"
+                    :title="any ? 'Add a test where passing any one is enough (OR)' : 'Add a test every row must pass (AND)'">+ Add a test</button>
+          </div>
+        </template>
       </fieldset>
 
       <div class="flex flex-wrap items-center gap-3">

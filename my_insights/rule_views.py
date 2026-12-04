@@ -5,7 +5,7 @@ import logging
 from types import SimpleNamespace
 
 from django.db.models import Count, Q, Sum
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -158,6 +158,7 @@ def _editor_context(request, workspace, draft: RuleDraft | None, **extra) -> dic
         section="exceptions",
         draft=draft,
         ai_ready=workspace.ai_settings is not None,
+        ai_settings=workspace.ai_settings,
         ai_notes=workspace.ai_notes,
         max_notes=MAX_NOTES,
         max_prompt=MAX_PROMPT,
@@ -436,7 +437,9 @@ def flagged_page(request):
 # ---------- one rule ----------
 
 
-def _flags_table(request, rule) -> RowsTable:
+def _flags_table(request, rule, params=None) -> RowsTable:
+    """The rule's flagged rows. `params` = the table's search and filters (default: the
+    address). table.open_filtered = the open rows passing them, on all pages."""
     flags = list(rule.flags.all())
     data_columns = row_data_columns(flags)
     rows = [
@@ -455,8 +458,8 @@ def _flags_table(request, rule) -> RowsTable:
         }
         for flag in flags
     ]
-    return RowsTable(
-        request.GET,
+    table = RowsTable(
+        request.GET if params is None else params,
         rows,
         [
             Column("row_id", "Row id"),
@@ -475,6 +478,28 @@ def _flags_table(request, rule) -> RowsTable:
         default_per_page=25,
         page_sizes=(25, 50, 100),
     )
+    table.open_filtered = sum(1 for row in table.filtered if row["open"])
+    return table
+
+
+def ticked_flag_ids(request, rule) -> tuple[list[int], str]:
+    """(flag ids, problem) for the Waive / Make task form: the ticked boxes, or with select_all
+    every open row passing the table's search and filters (filter_query), on all pages. If that
+    is no longer the number the user saw and confirmed (select_count), e.g. a run added rows
+    meanwhile, nothing is picked and the problem says so."""
+    if request.POST.get("select_all") != "1":
+        return [int(value) for value in request.POST.getlist("flag") if value.isdigit()], ""
+    params = QueryDict(request.POST.get("filter_query", ""))
+    ids = [row["id"] for row in _flags_table(request, rule, params).filtered if row["open"]]
+    seen = request.POST.get("select_count", "")
+    if seen != str(len(ids)):
+        problem = (
+            f"The rows changed since the page loaded: {len(ids):,} now match, not {seen or '?'}. "
+            "Nothing was done. Look at the list again, then tick the header box again."
+        )
+        logger.info("Rule %s select all refused: %s", rule.pk, problem)
+        return [], problem
+    return ids, ""
 
 
 @require_GET
@@ -589,8 +614,10 @@ def rule_waive(request, rule_id: int):
     _switched_on()
     rule = get_object_or_404(Rule, pk=rule_id)
     reason = " ".join(request.POST.get("reason", "").split())[:1000]
-    ids = [int(value) for value in request.POST.getlist("flag") if value.isdigit()]
-    if not ids:
+    ids, problem = ticked_flag_ids(request, rule)
+    if problem:
+        _notice(request, problem)
+    elif not ids:
         _notice(request, "Tick the rows to waive first.")
     elif not reason:
         _notice(request, "Give a reason for waiving, e.g. Agreed discount for this customer.")

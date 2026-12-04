@@ -137,7 +137,11 @@ def _filter_config(main, form: dict) -> dict:
         "columns": columns,
         "ops": {kind: [list(pair) for pair in ops] for kind, ops in checks.filter_ops().items()},
         # a line on a column the dataset doesn't have (it was changed) is dropped
-        "rows": [row for row in form.get("filters") or [] if row.get("column") in names],
+        "rows": [
+            row | {"any": checks.is_any_filter(form, row)}
+            for row in form.get("filters") or []
+            if row.get("column") in names
+        ],
     }
 
 

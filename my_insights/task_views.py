@@ -16,7 +16,7 @@ from . import mentions, playbook, rules
 from .ai_assist import AiError
 from .models import AuditEntry, Flag, PlaybookAction, Rule, Task, TaskItem
 from .playbook import PlaybookError
-from .rule_views import NOTICE_KEY, _notice, _switched_on
+from .rule_views import NOTICE_KEY, _notice, _switched_on, ticked_flag_ids
 from .views import page_context
 from .workspace import current_workspace
 
@@ -162,8 +162,11 @@ def task_make(request, rule_id: int):
     """A task by hand from the ticked flagged rows."""
     _switched_on()
     rule = get_object_or_404(Rule, pk=rule_id)
-    ids = [int(value) for value in request.POST.getlist("flag") if value.isdigit()]
+    ids, problem = ticked_flag_ids(request, rule)
     title = " ".join(request.POST.get("title", "").split())[:300]
+    if problem:
+        _notice(request, problem)
+        return redirect("my_insights:rule_detail", rule_id=rule.pk)
     if not ids:
         _notice(request, "Tick the rows for the task first.")
         return redirect("my_insights:rule_detail", rule_id=rule.pk)

@@ -11,24 +11,31 @@
   {% with heading="New rule" subheading="Pick a ready-made check and fill in a small form. You see what it flags before saving." %}{% include "my_insights/partials/top_bar.html" %}{% endwith %}
   {% include "my_insights/partials/new_rule_tabs.html" with active="check" %}
 
-  <div class="space-y-6" x-data="{ query: '', matches(text) { return text.includes(this.query.trim().toLowerCase()) } }">
-    <div class="flex flex-wrap items-center gap-3">
-      <label class="input w-full sm:w-80" title="Type a word, e.g. vendor, GST, limit or duplicate. Searches names, descriptions and examples.">
+  <div class="space-y-6"
+       x-data="{ query: '', tab: '{{ check_groups.0.0.key }}',
+                 searching() { return this.query.trim() !== '' },
+                 matches(text) { return text.includes(this.query.trim().toLowerCase()) } }">
+    <div class="flex flex-col gap-3">
+      <label class="input w-full sm:w-80" title="Type a word, e.g. vendor, GST, limit or duplicate. Searches every group's names, descriptions and examples.">
         <span aria-hidden="true">🔎</span>
         <input type="search" x-model="query" placeholder="Search checks, e.g. vendor or GST" aria-label="Search checks" autofocus>
       </label>
-      <nav class="flex flex-wrap gap-2" aria-label="Jump to a group of checks">
+      <div role="tablist" class="tabs tabs-box w-fit max-w-full flex-nowrap overflow-x-auto" aria-label="Groups of checks" x-show="!searching()">
         {% for group, group_checks in check_groups %}
-        <a href="#checks-{{ group.key }}" class="btn btn-sm btn-ghost border-base-300"
-           title="Jump to {{ group.title }} ({{ group_checks|length }} checks)">{{ group.icon }} {{ group.title }}</a>
+        <button type="button" role="tab" id="tab-{{ group.key }}" aria-controls="checks-{{ group.key }}"
+                class="tab whitespace-nowrap{% if forloop.first %} tab-active{% endif %}"
+                :class="{ 'tab-active': tab === '{{ group.key }}' }" :aria-selected="tab === '{{ group.key }}'"
+                @click="tab = '{{ group.key }}'"
+                title="{{ group.title }}: {{ group_checks|length }} checks{% if group.hint %}, {{ group.hint }}{% endif %}">{{ group.icon }} {{ group.title }}</button>
         {% endfor %}
-      </nav>
+      </div>
+      <p class="text-sm text-base-content/60" x-show="searching()" x-cloak>Showing matches from every group. Clear the search to see the tabs again.</p>
     </div>
 
     {% for group, group_checks in check_groups %}
-    <section id="checks-{{ group.key }}" class="scroll-mt-4 space-y-3" aria-labelledby="checks-{{ group.key }}-title"
+    <section id="checks-{{ group.key }}" role="tabpanel" class="space-y-3" aria-labelledby="checks-{{ group.key }}-title"
              data-search="{% for check in group_checks %}{{ group.title|lower }} {{ check.title|lower }} {{ check.summary|lower }} {{ check.examples|lower }} {% endfor %}"
-             x-show="matches($el.dataset.search)">
+             {% if not forloop.first %}x-cloak {% endif %}x-show="searching() ? matches($el.dataset.search) : tab === '{{ group.key }}'">
       <div>
         <h2 id="checks-{{ group.key }}-title" class="text-lg font-semibold">{{ group.icon }} {{ group.title }}</h2>
         {% if group.hint %}<p class="text-sm text-base-content/60">{{ group.hint }}</p>{% endif %}
@@ -53,7 +60,7 @@
     {% endfor %}
 
     <div role="status" class="alert" x-cloak
-         x-show="![...$root.querySelectorAll('section[data-search]')].some(section => matches(section.dataset.search))">
+         x-show="searching() && ![...$root.querySelectorAll('section[data-search]')].some(section => matches(section.dataset.search))">
       <span>No check matches “<span x-text="query"></span>”. Try another word, or Ask AI below.</span>
     </div>
   </div>

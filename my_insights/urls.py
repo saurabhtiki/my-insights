@@ -40,6 +40,7 @@ urlpatterns = [
     path("ai/settings/", ai_views.ai_settings_save, name="ai_settings"),
     path("ai/forget/", ai_views.ai_forget, name="ai_forget"),
     path("ai/models/", ai_views.ai_models, name="ai_models"),
+    path("ai/model/", ai_views.ai_model_save, name="ai_model"),
     path("ai/draft/", ai_views.ai_draft, name="ai_draft"),
     path("ai/new-topic/", ai_views.ai_new_topic, name="ai_new_topic"),
     path("api/test/", api_views.api_test, name="api_test"),

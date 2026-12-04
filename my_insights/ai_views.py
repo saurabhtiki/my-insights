@@ -112,13 +112,47 @@ def ai_forget(request):
 
 
 @require_POST
+def ai_model_save(request):
+    """Change only the model (the Ask AI box on the New rule page). Address and key stay; it
+    is the one shared setting, so Queries & charts use the new model too."""
+    workspace, response = _workspace_or_none(request)
+    if response:
+        return response
+    model = " ".join(request.POST.get("model", "").split())[:200]
+    done = problem = ""
+    with workspace.lock:
+        saved = workspace.ai_settings
+        if saved is None:
+            problem = "Set up the AI service first: open Ask AI → Step 1."
+        elif not model:
+            problem = "Pick or type a model, e.g. gpt-4o-mini."
+        else:
+            workspace.ai_settings = AiSettings(saved.address, saved.key, model)
+            done = f"Saved: Ask AI now uses {model}, here and in Queries & charts."
+            logger.info("AI model changed: %s", workspace.ai_settings.label)
+        context = {
+            "ai_settings": workspace.ai_settings,
+            "typed_model": model,
+            "done": done,
+            "problem": problem,
+        }
+    if problem:
+        logger.info("AI model not changed: %s", problem)
+    return render(request, "my_insights/partials/ai_model_picker.html", context)
+
+
+@require_POST
 def ai_models(request):
-    """The service's model names, as <option>s for the Model box's list."""
+    """The service's model names, as <option>s for the Model box's list. Without an address
+    in the form (the New rule page's Model box) the saved address and key are used."""
     workspace, response = _workspace_or_none(request)
     if response:
         return response
     with workspace.lock:
-        settings = _settings_from(request.POST, workspace.ai_settings)
+        if "address" not in request.POST and workspace.ai_settings is not None:
+            settings = workspace.ai_settings
+        else:
+            settings = _settings_from(request.POST, workspace.ai_settings)
     try:
         models, problem = ai_assist.list_models(settings), ""
     except AiError as error:

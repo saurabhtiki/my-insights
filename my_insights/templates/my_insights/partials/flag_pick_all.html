@@ -1,0 +1,4 @@
+{% load humanize %}{% if table.open_filtered %}<input type="checkbox" name="select_all" value="1" form="waive-form" class="checkbox checkbox-xs"
+       data-count="{{ table.open_filtered }}" :checked="all" @change="pick($el.checked)"
+       aria-label="Select all {{ table.open_filtered }} filtered open rows"
+       title="Select all {{ table.open_filtered|intcomma }} open rows that match the search and filters, on every page (not only this one)">{% endif %}

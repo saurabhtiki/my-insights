@@ -51,10 +51,17 @@
 
   <section aria-labelledby="flags-heading" class="space-y-2">
     <h2 id="flags-heading" class="text-lg font-semibold">Flagged rows</h2>
-    <form id="waive-form" method="post" action="{% url 'my_insights:rule_waive' rule.pk %}" class="flex flex-wrap items-end gap-2">
+    <form id="waive-form" method="post" action="{% url 'my_insights:rule_waive' rule.pk %}" class="flex flex-wrap items-end gap-2"
+          x-data="{ sure(event) {
+            const all = document.querySelector('#rule-flags input[name=select_all]');
+            if (!all || !all.checked) return;
+            const count = Number(all.dataset.count).toLocaleString();
+            const task = event.submitter && event.submitter.hasAttribute('formaction');
+            if (!confirm(task ? `Make a task for ${count} rows?` : `Waive ${count} rows?`)) event.preventDefault();
+          } }" @submit="sure($event)">
       {% csrf_token %}
       <label class="form-control">
-        <span class="label text-sm">Waive the ticked rows because…</span>
+        <span class="label text-sm" title="Tick rows in the table, or tick the box in the header to pick every filtered open row">Waive the ticked rows because…</span>
         <input name="reason" maxlength="1000" class="input input-sm w-80" placeholder="e.g. Agreed discount for this customer" title="Required. Kept with the rows and in the history.">
       </label>
       <button class="btn btn-sm" title="Accept the ticked open rows: they stay waived, also after a reload">Waive</button>

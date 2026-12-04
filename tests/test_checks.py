@@ -304,7 +304,11 @@ def test_every_check_sits_in_exactly_one_group(client, loaded):
     kinds = [kind for group in checks.CHECK_GROUPS for kind in group.kinds]
     assert sorted(kinds) == sorted(checks.CHECKS)  # none left out, none twice
     page = client.get(reverse("my_insights:rule_check_pick")).content.decode()
-    assert 'href="#checks-amounts"' in page and "Search checks" in page
+    assert "Search checks" in page and 'role="tablist"' in page
+    for group in checks.CHECK_GROUPS:  # one tab per group, each opening its own panel
+        assert f'id="tab-{group.key}" aria-controls="checks-{group.key}"' in page
+        panel = page.split(f'id="checks-{group.key}"')[1].split("</section>")[0]
+        assert all(checks.CHECKS[kind].title in panel for kind in group.kinds)
 
 
 def test_changing_the_dataset_offers_its_columns(client, loaded):

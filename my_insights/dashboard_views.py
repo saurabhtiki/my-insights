@@ -12,7 +12,7 @@ import logging
 import re
 import secrets
 
-from django.db.models import Count, Q
+from django.db.models import Count
 from django.http import Http404, HttpResponse, QueryDict
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -441,16 +441,10 @@ def tile_filter(request, dashboard_id: int, tile_id: int):
 
 
 def _open_flags(workspace, dashboard):
-    """Open flags of the datasets this dashboard's blocks read (matched by name)."""
+    """Every open flag, from all rules and all data (the Dataset column tells them apart)."""
     from .models import Flag
 
-    names = dash.dataset_names(workspace, dashboard)
-    if not names:
-        return Flag.objects.none()
-    match = Q()
-    for name in names:
-        match |= Q(dataset_name__iexact=name)
-    return Flag.objects.filter(match, status=Flag.OPEN)
+    return Flag.objects.filter(status=Flag.OPEN)
 
 
 def flag_counts(workspace, dashboard) -> list[tuple[str, str, int]]:
@@ -469,10 +463,6 @@ def _flag_block(request, workspace, dashboard, tile):
     context = _tile_context(dashboard, tile, view)
     if not conf.get("ALLOW_EXCEPTIONS"):
         view.problem = "Exceptions & Flags is switched off on this server."
-    elif not dash.dataset_names(workspace, dashboard):
-        view.problem = (
-            "Add a chart, table or card first: flags show for the data this dashboard uses."
-        )
     if view.problem:
         logger.info("Flag block %s/%s: %s", dashboard.dashboard_id, tile.tile_id, view.problem)
         return render(request, "my_insights/partials/dashboard_tile.html", context)

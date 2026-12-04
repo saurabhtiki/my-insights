@@ -681,16 +681,6 @@ def usable_fields(dataset) -> list:
     ]
 
 
-def dataset_names(workspace, dashboard: Dashboard) -> set[str]:
-    """The (casefolded) names of the datasets the dashboard's blocks read: flag blocks show
-    the flags of these datasets."""
-    names = set()
-    for asked in [part for tile in dashboard.tiles for part in query_tiles(tile)]:
-        for dataset in source_datasets(workspace, tile_source(workspace, asked)):
-            names.add(dataset.name.casefold())
-    return names
-
-
 def dashboard_fields(workspace, dashboard: Dashboard) -> dict[str, FieldChoice]:
     """Every field of the dashboard's datasets, merged by name. The first dataset with a
     field sets its type (a tile where it has another type is not filtered by it)."""

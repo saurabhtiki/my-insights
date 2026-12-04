@@ -1,0 +1,6 @@
+{% load humanize %}<input type="hidden" name="filter_query" value="{{ table.filter_query }}" form="waive-form">
+<input type="hidden" name="select_count" value="{{ table.open_filtered }}" form="waive-form">
+<div role="status" class="alert alert-soft alert-info my-2 py-2 text-sm" x-show="all" x-cloak>
+  <span>All <b>{{ table.open_filtered|intcomma }}</b> filtered open row{{ table.open_filtered|pluralize }} selected, on every page.
+    <button type="button" class="link" @click="pick(false)" title="Untick every row">Clear</button></span>
+</div>

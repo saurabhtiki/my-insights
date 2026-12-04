@@ -16,7 +16,7 @@ a Filter block: f (its controls); Flag counts: flag_counts, flag_total; Flagged 
 
 {% elif tile.kind == "flag_counts" or tile.kind == "flag_rows" %}
 <div class="flex min-w-0 flex-wrap items-center gap-2">
-  <h2 class="card-title min-w-0 flex-1 truncate text-base" title="Open flags from the rules (Exceptions & Flags) on the data this dashboard uses">
+  <h2 class="card-title min-w-0 flex-1 truncate text-base" title="Open flags from the rules (Exceptions & Flags) on all your data; filter by the Dataset column">
     ⚑ {% if tile.kind == "flag_counts" %}Open flags{% else %}Flagged rows{% endif %}</h2>
   {% if not view.problem %}<a href="{% url 'my_insights:flagged' %}" class="btn btn-ghost btn-xs" title="Open every flagged row, to waive or fix them">All flags ↗</a>{% endif %}
 </div>

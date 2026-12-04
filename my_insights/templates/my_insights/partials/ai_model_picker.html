@@ -1,0 +1,27 @@
+{% comment %}The AI model box on the Ask AI (New rule / Edit rule) page. It changes the one shared
+model: Queries & charts use it too. Needs ai_settings; done / problem / typed_model after a save.{% endcomment %}
+<form id="ai-model-picker" class="rounded-box border border-base-300 bg-base-100 p-3"
+      hx-post="{% url 'my_insights:ai_model' %}" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button.btn-primary">
+  {% csrf_token %}
+  <div class="flex flex-wrap items-end gap-3">
+    <div class="form-control w-full sm:w-96">
+      <label for="rule-ai-model" class="label text-sm">AI model</label>
+      <div class="join w-full">
+        <input id="rule-ai-model" name="model" list="ai-model-list" maxlength="200" required autocomplete="off"
+               value="{% if problem %}{{ typed_model }}{% else %}{{ ai_settings.model }}{% endif %}"
+               class="input input-sm join-item w-full font-mono" placeholder="e.g. gpt-4o-mini"
+               title="The model that writes the rule. Pick from the list (click Load models) or type its name. It is the same model Queries & charts use.">
+        <button type="button" class="btn btn-sm join-item" hx-post="{% url 'my_insights:ai_models' %}"
+                hx-target="#ai-model-box" hx-swap="innerHTML" hx-disabled-elt="this"
+                title="Ask the AI service which models it offers">
+          <span class="loading loading-spinner loading-xs htmx-indicator"></span>Load models
+        </button>
+        <button class="btn btn-sm btn-primary join-item" title="Use this model for Ask AI everywhere (this session)">Use</button>
+      </div>
+      <div id="ai-model-box"><datalist id="ai-model-list"></datalist></div>
+    </div>
+    {% if ai_settings %}<span class="pb-1 font-mono text-xs text-base-content/60" title="Model @ AI service">{{ ai_settings.label }}</span>{% endif %}
+  </div>
+  {% if done %}<p role="status" class="mt-2 text-xs text-success">{{ done }}</p>{% endif %}
+  {% if problem %}<p role="alert" class="mt-2 text-xs text-error">{{ problem }}</p>{% endif %}
+</form>

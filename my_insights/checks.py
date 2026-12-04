@@ -1552,12 +1552,25 @@ def read_form(check: Check, data) -> dict:
             form[item.name] = data.get(item.name, "").strip()[:500]
     columns, ops = data.getlist("filter_column"), data.getlist("filter_op")
     starts, ends = data.getlist("filter_a"), data.getlist("filter_b")
+    # each line's box: "any" = in "Any one of these", anything else = "All of these must match"
+    groups = data.getlist("filter_group")
+    if not groups and data.get("filter_any") == "on":  # a page opened before the two boxes
+        groups = ["any"] * len(columns)
+    groups += [""] * (len(columns) - len(groups))
     form["filters"] = [
-        {"column": column, "op": op, "a": main_sql.strip()[:500], "b": other_sql.strip()[:500]}
-        for column, op, main_sql, other_sql in zip(columns, ops, starts, ends, strict=False)
+        {
+            "column": column,
+            "op": op,
+            "a": main_sql.strip()[:500],
+            "b": other_sql.strip()[:500],
+            "any": group == "any",
+        }
+        for column, op, main_sql, other_sql, group in zip(
+            columns, ops, starts, ends, groups, strict=False
+        )
         if column
     ][:MAX_FILTERS]
-    form["filter_any"] = data.get("filter_any") == "on"
+    form["filter_any"] = False  # the old one-tick switch; each line now says "any"
     # the copies belong to the dataset they were made on: none after picking other data
     made_for = data.get("calculated_for", "").strip()
     same_data = not made_for or made_for.casefold() == form["dataset"].casefold()
@@ -1888,7 +1901,8 @@ class Writer:
         parts, words = [], []
         catalog = {c.name: c for c in self.main_columns}
         ops = filter_ops()
-        for position, entry in enumerate(self.form.get("filters") or [], start=1):
+        filters = self.form.get("filters") or []
+        for position, entry in enumerate(filters, start=1):
             column = catalog.get(entry.get("column", ""))
             if column is None:
                 raise CheckProblem(
@@ -1926,9 +1940,7 @@ class Writer:
             words.append(_filter_words(column.name, op, values, dict(ops[kind])))
         if not parts:
             return "TRUE", ""
-        joiner = " OR " if self.form.get("filter_any") else " AND "
-        word = " or " if self.form.get("filter_any") else " and "
-        return "(" + joiner.join(f"({part})" for part in parts) + ")", word.join(words)
+        return _join_filters(parts, words, [is_any_filter(self.form, entry) for entry in filters])
 
     def _bind(self, sql: str, params: list, prefix: str) -> str:
         """Each ? of a filter becomes a setting ($f1_1 …); a date stays a date."""
@@ -1981,6 +1993,29 @@ class Writer:
         group_sql = f"coalesce(CAST({group} AS VARCHAR), '')" if group else "''"
         amount_sql = f"CAST({amount} AS DOUBLE)" if amount else "CAST(NULL AS DOUBLE)"
         return group_sql, amount_sql
+
+
+def is_any_filter(form: dict, entry: dict) -> bool:
+    """Is this filter line in "Any one of these"? A rule saved before the two boxes has no
+    "any" on its lines: its one "Any one is enough" tick (filter_any) decides for all."""
+    return bool(entry["any"]) if "any" in entry else bool(form.get("filter_any"))
+
+
+def _join_filters(parts: list[str], words: list[str], any_of: list[bool]) -> tuple[str, str]:
+    """(SQL, words): every "All" line must pass, and at least one "Any" line, e.g.
+    Status is Open and City is Pune, and one of: Phone is blank, Email is blank."""
+    all_sql = [f"({sql})" for sql, is_any in zip(parts, any_of, strict=True) if not is_any]
+    any_sql = [f"({sql})" for sql, is_any in zip(parts, any_of, strict=True) if is_any]
+    all_words = [word for word, is_any in zip(words, any_of, strict=True) if not is_any]
+    any_words = [word for word, is_any in zip(words, any_of, strict=True) if is_any]
+    if any_sql:
+        all_sql.append("(" + " OR ".join(any_sql) + ")")
+    text = " and ".join(all_words)
+    if len(any_words) == 1:
+        text = f"{text} and {any_words[0]}" if text else any_words[0]
+    elif any_words:
+        text = f"{text}, and one of: {', '.join(any_words)}" if text else " or ".join(any_words)
+    return "(" + " AND ".join(all_sql) + ")", text
 
 
 def _filter_words(column: str, op: str, values: list[str], labels: dict) -> str:

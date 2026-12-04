@@ -1,1 +1,5 @@
-{% include "django_datatable/list_table.html" with row_template="my_insights/partials/flag_row.html" empty_text="No rows flagged yet. Rules run when their data is loaded, or on Run now." %}
+{% comment %}A rule's flagged rows: the django-datatable list table with a tick box column first.
+The header box (flag_pick_all.html) selects every open row passing the search and filters, on all
+pages (posted as select_all + filter_query, see flag_picked_note.html). Redrawing the table
+(search, filter, page) resets the Alpine state, so the count shown is never stale.{% endcomment %}
+{% include "django_datatable/list_table.html" with row_template="my_insights/partials/flag_row.html" empty_text="No rows flagged yet. Rules run when their data is loaded, or on Run now." lead_heading="my_insights/partials/flag_pick_all.html" above_table="my_insights/partials/flag_picked_note.html" alpine_state="{ all: false, pick(on) { this.all = on; $root.querySelectorAll('tbody input[name=flag]').forEach(box => box.checked = on) }, untick(box) { if (!box.checked) this.all = false } }" %}
