@@ -1,0 +1,149 @@
+{% comment %}
+The value picker (value_picker.py): field → measure → format, and "Only rows where" tests. It
+re-draws itself on any change, so every list only offers what fits. Needs p (field prefix),
+mode (card | multi | note), url, datasets, dataset, fields, values, filter_rows, …
+A note's picker has no dataset list of its own: it reads the note's (dataset_field).
+{% endcomment %}
+<div data-picker class="space-y-3" hx-get="{{ url }}" hx-trigger="change[!target.closest('[data-hold]')], picker-reload" hx-target="this" hx-swap="outerHTML"
+     hx-include="this{% if dataset_field %}, [name='{{ dataset_field }}']{% endif %}" hx-sync="this:replace">
+  <input type="hidden" name="{{ p }}count" value="{{ values|length }}">
+  <input type="hidden" name="{{ p }}fcount" value="{{ filter_rows|length }}">
+
+  {% if not dataset_field %}
+  <label class="fieldset py-0">
+    <span class="fieldset-legend py-1">Dataset</span>
+    {% if datasets %}
+    <select name="{{ p }}dataset" class="select select-sm w-full" title="The data the numbers are worked out from">
+      {% for d in datasets %}<option value="{{ d.dataset_id }}" {% if d.dataset_id == dataset.dataset_id %}selected{% endif %}>{{ d.name }}</option>{% endfor %}
+    </select>
+    {% else %}
+    <p class="text-sm text-base-content/60">No data loaded yet. Upload a file first.</p>
+    {% endif %}
+  </label>
+  {% elif not dataset %}
+  <p class="text-sm text-base-content/60">Pick the note's dataset above first.</p>
+  {% endif %}
+
+  {% if dataset %}
+  {% if mode == "multi" %}
+  <label class="fieldset py-0">
+    <span class="fieldset-legend py-1">One line per (optional)</span>
+    <select name="{{ p }}group" class="select select-sm w-full" title="Show one line for each value of this field, e.g. one per Branch. A date gives one line per month. Leave empty to stack the numbers in one card.">
+      <option value="">— no group: the numbers stacked —</option>
+      {% for f in group_fields %}<option value="{{ f.name }}" {% if f.name == picked.group_by %}selected{% endif %}>{% if f.calculated %}ƒ {% endif %}{{ f.name }}</option>{% endfor %}
+    </select>
+  </label>
+  {% endif %}
+
+  <fieldset class="fieldset py-0">
+    <legend class="fieldset-legend py-1">{% if mode == "multi" %}Numbers (1 to {{ max_values }}){% else %}Number{% endif %}</legend>
+    {% for v in values %}
+    <div class="flex flex-wrap items-center gap-2" aria-label="Value {{ forloop.counter }}">
+      <select name="{{ p }}v{{ v.index }}_column" class="select select-sm min-w-0 flex-1" aria-label="Field"
+              title="First pick a field. ƒ marks a calculated field of the dataset">
+        {% for f in fields %}<option value="{{ f.name }}" title="{{ f.help }}" {% if f.name == v.value.column %}selected{% endif %}>{{ f.text }}</option>{% endfor %}
+        <option value="{{ rows_field }}" title="Count every row, blank or not" {% if v.value.column == rows_field %}selected{% endif %}>{{ rows_label }}</option>
+      </select>
+      <select name="{{ p }}v{{ v.index }}_agg" class="select select-sm w-auto" aria-label="Measure"
+              title="Then a measure. Only measures that fit the field are listed">
+        {% for key, label, help in v.measures %}<option value="{{ key }}" title="{{ help }}" {% if key == v.value.agg %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      {% if v.is_number %}
+      <select name="{{ p }}v{{ v.index }}_format" class="select select-sm w-auto" aria-label="Number format"
+              title="How the number looks. ₹ adds the rupee sign; big numbers are shortened to L and Cr">
+        <option value="">Format: usual</option>
+        {% for key, label in formats %}<option value="{{ key }}" {% if key == v.value.number_format %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      {% else %}<input type="hidden" name="{{ p }}v{{ v.index }}_format" value="">{% endif %}
+      {% if values|length > 1 %}
+      <button type="button" class="btn btn-ghost btn-xs btn-square" hx-get="{{ url }}" hx-include="closest [data-picker]{% if dataset_field %}, [name='{{ dataset_field }}']{% endif %}"
+              hx-vals='{"{{ p }}action": "remove_value:{{ v.index }}"}' hx-target="closest [data-picker]" hx-swap="outerHTML"
+              title="Remove {{ v.name }}" aria-label="Remove {{ v.name }}">✕</button>
+      {% endif %}
+    </div>
+    {% endfor %}
+    <p class="label">Shows: <b class="text-base-content">{% for v in values %}{{ v.name }}{% if not forloop.last %} · {% endif %}{% endfor %}</b></p>
+    {% if values|length < max_values %}
+    <button type="button" class="btn btn-ghost btn-xs w-fit" hx-get="{{ url }}" hx-include="closest [data-picker]"
+            hx-vals='{"{{ p }}action": "add_value"}' hx-target="closest [data-picker]" hx-swap="outerHTML"
+            title="Show another number in this card, e.g. Qty next to Sales">＋ Add number</button>
+    {% endif %}
+  </fieldset>
+
+  {% if mode == "multi" and picked.group_by %}
+  <label class="flex items-center gap-2 text-sm" title="How many lines to show: the largest first number first">
+    Lines to show
+    <input type="number" name="{{ p }}lines" value="{{ picked.line_count }}" min="1" max="{{ max_lines }}" class="input input-sm w-20">
+    <span class="text-xs text-base-content/60">1 to {{ max_lines }}, largest first</span>
+  </label>
+  {% elif mode == "multi" %}<input type="hidden" name="{{ p }}lines" value="{{ picked.line_count }}">{% endif %}
+
+  <fieldset class="fieldset py-0">
+    <legend class="fieldset-legend py-1" title="Count only some rows, e.g. Status is Paid. All tests must pass">Only rows where (optional)</legend>
+    {% for f in filter_rows %}{% with key=f.key %}
+    <div class="flex flex-wrap items-center gap-2" aria-label="Test {{ forloop.counter }}">
+      <select name="{{ key }}_column" class="select select-xs w-auto max-w-40" aria-label="Field to test" title="The field to test">
+        {% for ff in filter_fields %}<option value="{{ ff.name }}" {% if ff.name == f.item.column %}selected{% endif %}>{% if ff.calculated %}ƒ {% endif %}{{ ff.name }}</option>{% endfor %}
+      </select>
+      <select name="{{ key }}_op" class="select select-xs w-auto" aria-label="Test" title="The kind of test">
+        {% for op, label in f.ops %}<option value="{{ op }}" {% if op == f.item.op %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      {% if f.item.op == "in" or f.item.op == "not_in" %}
+      <div class="dropdown" data-hold>
+        <div tabindex="0" role="button" class="btn btn-xs" title="Tick the values to {% if f.item.op == 'in' %}keep{% else %}leave out{% endif %}">
+          {% if f.item.values %}{{ f.item.values|length }} ticked{% else %}Choose values{% endif %} ▾</div>
+        <div tabindex="0" class="dropdown-content z-40 mt-1 w-72 space-y-2 rounded-box border border-base-300 bg-base-100 p-3 shadow-lg">
+          <input type="search" name="q" placeholder="Search any value" class="input input-sm w-full" aria-label="Search values"
+                 hx-get="{% url 'my_insights:filter_values' %}?dataset={{ dataset.dataset_id }}&key={{ key }}&column={{ f.item.column|urlencode }}"
+                 hx-trigger="input changed delay:300ms" hx-target="#ticks-{{ key }}" hx-swap="innerHTML" hx-include="#ticks-{{ key }}" hx-sync="this:replace"
+                 onkeydown="if (event.key === 'Enter') event.preventDefault()" title="Find a value that is not in the list">
+          <div id="ticks-{{ key }}" class="max-h-60 overflow-y-auto">
+            {% include "my_insights/partials/tick_list.html" with choices=f.choices %}
+          </div>
+          <button type="button" class="btn btn-primary btn-sm w-full" onclick="htmx.trigger(this.closest('[data-picker]'), 'picker-reload')"
+                  title="Use the ticked values">Done</button>
+        </div>
+      </div>
+      {% elif f.item.op == "contains" %}
+      <input name="{{ key }}_a" value="{{ f.a }}" placeholder="text" class="input input-xs w-32" aria-label="Text to look for">
+      {% elif f.item.op == "between" and f.kind == "date" %}
+      <input type="date" name="{{ key }}_a" value="{{ f.a }}" class="input input-xs w-36" title="From (leave empty for no start)" aria-label="From">
+      <span class="text-xs text-base-content/60">to</span>
+      <input type="date" name="{{ key }}_b" value="{{ f.b }}" class="input input-xs w-36" title="To (leave empty for no end)" aria-label="To">
+      {% elif f.item.op == "between" %}
+      <input name="{{ key }}_a" value="{{ f.a }}" inputmode="decimal" placeholder="from" class="input input-xs w-24" aria-label="From">
+      <span class="text-xs text-base-content/60">and</span>
+      <input name="{{ key }}_b" value="{{ f.b }}" inputmode="decimal" placeholder="to" class="input input-xs w-24" aria-label="To">
+      {% elif f.item.op == "last_days" %}
+      <input name="{{ key }}_a" value="{{ f.a }}" inputmode="numeric" placeholder="30" class="input input-xs w-20" aria-label="Number of days">
+      <span class="text-xs text-base-content/60">days</span>
+      {% elif f.item.op in "eq ne gt lt" %}
+      <input name="{{ key }}_a" value="{{ f.a }}" inputmode="decimal" placeholder="e.g. 1,00,000" class="input input-xs w-28" aria-label="Number">
+      {% endif %}
+      <button type="button" class="btn btn-ghost btn-xs btn-square" hx-get="{{ url }}" hx-include="closest [data-picker]{% if dataset_field %}, [name='{{ dataset_field }}']{% endif %}"
+              hx-vals='{"{{ p }}action": "remove_filter:{{ forloop.counter0 }}"}' hx-target="closest [data-picker]" hx-swap="outerHTML"
+              title="Remove this test" aria-label="Remove test {{ forloop.counter }}">✕</button>
+    </div>
+    {% endwith %}{% endfor %}
+    {% if filter_rows|length < max_filters %}
+    <button type="button" class="btn btn-ghost btn-xs w-fit" hx-get="{{ url }}" hx-include="closest [data-picker]{% if dataset_field %}, [name='{{ dataset_field }}']{% endif %}"
+            hx-vals='{"{{ p }}action": "add_filter"}' hx-target="closest [data-picker]" hx-swap="outerHTML"
+            title="Count only rows that pass a test, e.g. Status is one of Paid (up to {{ max_filters }} tests, all must pass)">＋ Only rows where</button>
+    {% endif %}
+  </fieldset>
+
+  {% if mode == "note" %}
+  <div class="flex flex-wrap items-end gap-2">
+    <label class="min-w-0 flex-1">
+      <span class="text-xs text-base-content/60">Name in the note (optional)</span>
+      <input name="{{ p }}label" value="{{ picked.label }}" maxlength="100" class="input input-sm w-full" placeholder="{{ default_label }}"
+             title="The words between {} in the text. Give a value with tests its own name, e.g. Paid amount" onkeydown="if (event.key === 'Enter') event.preventDefault()">
+    </label>
+    <button type="button" class="btn btn-primary btn-sm" hx-get="{{ url }}" hx-include="closest [data-picker], [name='{{ dataset_field }}']"
+            hx-vals='{"{{ p }}action": "insert"}' hx-target="closest [data-picker]" hx-swap="outerHTML"
+            title="Put this value where the cursor is in the note, e.g. {Sum of Amount}">Insert</button>
+  </div>
+  {% if problem %}<p class="text-xs text-error">{{ problem }}</p>{% endif %}
+  {% endif %}
+  {% endif %}
+</div>

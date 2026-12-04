@@ -3,7 +3,7 @@
 {% block content %}
 {% include "my_insights/partials/idle_script.html" %}
 <div class="space-y-6" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
-  {% with heading="Dashboards" subheading="Pages that put your saved charts, tables, KPI numbers and notes side by side, e.g. a Monthly review." %}
+  {% with heading="Dashboards" subheading="Pages that put your saved charts, tables, cards and notes side by side, e.g. a Monthly review." %}
     {% include "my_insights/partials/top_bar.html" %}
   {% endwith %}
 

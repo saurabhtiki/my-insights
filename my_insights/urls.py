@@ -15,6 +15,7 @@ from . import (
     rule_views,
     sql_views,
     task_views,
+    value_picker,
     views,
 )
 
@@ -94,6 +95,7 @@ urlpatterns = [
         name="dashboard_layout",
     ),
     path("dashboard/<int:dashboard_id>/tiles/add/", dashboard_views.tile_add, name="tile_add"),
+    path("dashboard/value-picker/", value_picker.value_picker, name="value_picker"),
     path("dashboard/<int:dashboard_id>/tabs/", dashboard_views.tab_change, name="dashboard_tab"),
     path(
         "dashboard/<int:dashboard_id>/flag-badge/",

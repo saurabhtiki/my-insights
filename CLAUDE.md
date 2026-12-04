@@ -3,4 +3,4 @@ Reusable Django add-on: upload CSV/Excel, explore, build queries/charts/dashboar
 Scope: `docs/project.md`. Current plan: `docs/plan.md`.
 
 # Current phase
-Phase B1 done (dashboard tabs, rows of 1–5 blocks, Filter blocks, dataset tables, Exceptions & Flags tab; 899 tests). Next: plan B2 (cards, multi-row cards, notes with {Sum of Sales}).
+Phase B2 built (Card replaces KPI, multi-row card, notes with {Sum of Amount}; 923 tests, /code-review fixed). Left: browser check. Next: plan C (Ask AI with @).

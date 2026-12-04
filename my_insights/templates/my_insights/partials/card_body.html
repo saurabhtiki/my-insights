@@ -1,0 +1,45 @@
+{% comment %}A card's or multi-row card's numbers (dashboard_tile.html and the HTML export). Needs view,
+tile; file: True in the HTML file (no clicking there). Short numbers show the full one on hover.{% endcomment %}{% load my_insights %}
+{% if tile.kind == "card" %}
+<div class="stat min-w-0 place-items-start p-0"
+     title="{{ view.card_label }}: {{ view.card_full }}{% if view.name %}, from {{ view.name }}{% endif %}{% if view.filtered_by %}, filtered by {{ view.filtered_by|join:', ' }}{% endif %}">
+  <div class="stat-title max-w-full truncate {% if tile|tile_strong %}text-current opacity-80{% endif %}">{{ view.card_label }}</div>
+  <div class="stat-value max-w-full truncate tabular-nums {% if not tile|tile_strong %}text-primary{% endif %}">{{ view.card_value }}</div>
+  <div class="stat-desc max-w-full truncate {% if tile|tile_strong %}text-current opacity-80{% endif %}">
+    {% if tile.subtitle %}{{ tile.subtitle }}{% elif tile.source == "query" and not file %}From <a href="{% url 'my_insights:query' %}?open={{ tile.query_id }}" class="link link-hover" title="Open this query">{{ view.name }}</a>{% else %}From {{ view.name }}{% endif %}
+  </div>
+</div>
+
+{% elif view.stacked %}
+{# no group: the numbers stacked #}
+<dl class="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-x-6 gap-y-3">
+  {% for cell in view.lines.0.cells %}
+  <div class="min-w-0" title="{{ cell.label }}: {{ cell.full }}">
+    <dt class="truncate text-xs {% if tile|tile_strong %}opacity-80{% else %}text-base-content/60{% endif %}">{{ cell.label }}</dt>
+    <dd class="truncate text-2xl font-bold tabular-nums {% if not tile|tile_strong %}text-primary{% endif %}">{{ cell.text }}</dd>
+  </div>
+  {% endfor %}
+</dl>
+
+{% else %}
+<div class="min-w-0 overflow-x-auto" {% if not file %}x-data{% endif %}>
+  <table class="table table-sm">
+    <thead><tr class="{% if tile|tile_strong %}text-current{% endif %}">
+      <th class="pl-1"><span class="sr-only">Line</span></th>
+      {% for heading in view.headings %}<th class="text-right" title="{{ heading }}">{{ heading }}</th>{% endfor %}
+    </tr></thead>
+    <tbody>
+      {% for line in view.lines %}
+      <tr {% if line.click and not file %}data-tile-id="{{ tile.tile_id }}" data-label="{{ line.click.label }}" data-click="{{ line.click_json }}"
+          class="cursor-pointer hover:bg-base-content/5" :class="$store.dash.isPicked({{ tile.tile_id }}, $el.dataset.label) && 'bg-primary/15 font-semibold'"
+          @click="pickLine($el)" @keydown.enter="pickLine($el)" tabindex="0" title="Click to filter the other blocks in this tab by {{ line.label }}. Click again to clear."{% endif %}>
+        <td class="max-w-48 truncate pl-1" title="{{ line.label }}">{{ line.label }}</td>
+        {% for cell in line.cells %}<td class="whitespace-nowrap text-right tabular-nums" title="{{ cell.label }}: {{ cell.full }}">{{ cell.text }}</td>{% endfor %}
+      </tr>
+      {% empty %}
+      <tr><td colspan="{{ view.headings|length|add:1 }}" class="text-base-content/60">No rows.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}

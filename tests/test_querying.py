@@ -606,7 +606,8 @@ def test_result_table_sorts_without_rerunning_the_form(client):
 
 @pytest.mark.django_db
 def test_sort_link_on_the_screen_returns_only_the_table(client):
-    # The browser sends the table's "?draft=…&sort=…" link to the page's own address.
+    # The table's sort link: "/query/table/<draft>/?…" (django-datatable 0.4.1+), or before
+    # that "?draft=…&sort=…", which the browser sends to the page's own address.
     _, dataset = upload(client)
     screen = post(
         client,
@@ -617,10 +618,10 @@ def test_sort_link_on_the_screen_returns_only_the_table(client):
         v1_column="Amount",
         v1_agg="sum",
     ).content.decode()
-    link = re.search(r'hx-get="(\?[^"]*sort=v0[^"]*)"', screen).group(1).replace("&amp;", "&")
+    link = re.search(r'hx-get="([^"]*\?[^"]*sort=v0[^"]*)"', screen).group(1).replace("&amp;", "&")
     assert "draft=tab1" in link
     response = client.get(
-        reverse("my_insights:query") + link,
+        link if link.startswith("/") else reverse("my_insights:query") + link,
         headers={"HX-Request": "true", "HX-Target": "insights-query-result"},
     )
     page = response.content.decode()

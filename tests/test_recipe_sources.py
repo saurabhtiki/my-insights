@@ -89,7 +89,7 @@ def setup(workspace, api, fake):  # noqa: F811
     by_branch = add_query(workspace, sales, "Sales by branch", "Branch", "Amount")
     add_query(workspace, orders, "Orders by customer", "customer_id", "amount")
     board = dash.create(workspace, "Monthly review")
-    dash.add_tile(board, "kpi", query_id=by_branch.query_id, value_key="v1")
+    dash.add_tile(board, "card", query_id=by_branch.query_id, value_key="v1")
     api.requests.clear()
     return workspace
 

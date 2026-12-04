@@ -55,7 +55,7 @@ def draw(workspace, board, tile, clicks=()):
 
 
 def total(workspace, board, tile, clicks=()):
-    return draw(workspace, board, tile, clicks).kpi_value
+    return draw(workspace, board, tile, clicks).card_value
 
 
 # ---------- rows and blocks ----------
@@ -63,12 +63,12 @@ def total(workspace, board, tile, clicks=()):
 
 def test_blocks_share_a_row_up_to_five(board):
     _, _, _, board = board
-    first = dash.add_tile(board, "kpi", query_id=1, value_key="amt")
+    first = dash.add_tile(board, "card", query_id=1, value_key="amt")
     row = dash.row_of(board, first.tile_id)
     for _ in range(4):
-        dash.add_tile(board, "kpi", query_id=1, value_key="amt", row_id=row.row_id)
+        dash.add_tile(board, "card", query_id=1, value_key="amt", row_id=row.row_id)
     assert len(row.tile_ids) == dash.MAX_BLOCKS  # 5 blocks → 20% each
-    sixth = dash.add_tile(board, "kpi", query_id=1, value_key="amt", row_id=row.row_id)
+    sixth = dash.add_tile(board, "card", query_id=1, value_key="amt", row_id=row.row_id)
     assert dash.row_of(board, sixth.tile_id) is not row  # a full row: a new row instead
     assert len(board.tabs[0].rows) == 2
 
@@ -99,7 +99,7 @@ def test_dragging_into_a_full_row_is_refused(board):
 
 def test_a_moved_block_takes_its_new_rows_size(board):
     _, _, _, board = board
-    kpi = dash.add_tile(board, "kpi", query_id=1, value_key="amt")  # a row of S
+    kpi = dash.add_tile(board, "card", query_id=1, value_key="amt")  # a row of S
     chart_row = dash.row_of(board, dash.add_tile(board, "table", query_id=1).tile_id)
     chart_row.height = "L"
     kpi_row = dash.row_of(board, kpi.tile_id)
@@ -240,9 +240,9 @@ def test_a_block_moves_to_another_tab(board):
 
 def test_common_filters_reach_every_tab_and_tab_filters_only_their_own(board):
     workspace, _, _, board = board
-    here = dash.add_tile(board, "kpi", query_id=1, value_key="amt")
+    here = dash.add_tile(board, "card", query_id=1, value_key="amt")
     other, _ = dash.add_tab(board, "Other")
-    there = dash.add_tile(board, "kpi", query_id=1, value_key="amt", tab_id=other.tab_id)
+    there = dash.add_tile(board, "card", query_id=1, value_key="amt", tab_id=other.tab_id)
     assert total(workspace, board, here) == "450"
     board.filters = [FilterItem("c1", "Item", "", "in", ["A1"])]  # common: every tab
     assert total(workspace, board, here) == total(workspace, board, there) == "300"
@@ -258,7 +258,7 @@ def test_common_filters_reach_every_tab_and_tab_filters_only_their_own(board):
 
 def test_common_and_tab_filters_combine_with_and(board):
     workspace, _, _, board = board
-    kpi = dash.add_tile(board, "kpi", query_id=1, value_key="amt")
+    kpi = dash.add_tile(board, "card", query_id=1, value_key="amt")
     board.filters = [FilterItem("c1", "Item", "", "in", ["B2"])]
     dash.add_tile(board, "filter", filter=FilterItem("t1", "Branch", "", "in", ["DEL"]))
     assert total(workspace, board, kpi) == "50"  # B2 sold in DEL: 50 (the other B2 has no branch)
@@ -267,7 +267,7 @@ def test_common_and_tab_filters_combine_with_and(board):
 def test_a_filter_on_a_missing_field_shows_a_note(board):
     workspace, _, _, board = board
     names = dash.add_tile(board, "table", query_id=2)
-    dash.add_tile(board, "kpi", query_id=1, value_key="amt")
+    dash.add_tile(board, "card", query_id=1, value_key="amt")
     dash.add_tile(board, "filter", filter=FilterItem("t1", "Branch", "", "in", ["MUM"]))
     view = draw(workspace, board, names)
     assert view.skipped == ["Not filtered by Branch (no such field)"]
@@ -276,9 +276,9 @@ def test_a_filter_on_a_missing_field_shows_a_note(board):
 def test_clicks_stay_in_their_own_tab(board):
     workspace, _, _, board = board
     chart_like = dash.add_tile(board, "table", query_id=1)
-    kpi = dash.add_tile(board, "kpi", query_id=1, value_key="amt")
+    kpi = dash.add_tile(board, "card", query_id=1, value_key="amt")
     other, _ = dash.add_tab(board, "Other")
-    away = dash.add_tile(board, "kpi", query_id=1, value_key="amt", tab_id=other.tab_id)
+    away = dash.add_tile(board, "card", query_id=1, value_key="amt", tab_id=other.tab_id)
     click = [dash.Click(chart_like.tile_id, "Branch", "", "text", "DEL")]
     assert total(workspace, board, kpi, click) == "50"
     assert total(workspace, board, away, click) == "450"  # clicked in another tab
@@ -424,8 +424,8 @@ def test_an_old_dashboard_opens_as_one_tab_with_a_row_per_tile():
         1,
         "Old",
         tiles=[
-            DashboardTile(1, "kpi", query_id=1, value_key="v", width="third"),
-            DashboardTile(2, "kpi", query_id=1, value_key="v", width="third"),
+            DashboardTile(1, "card", query_id=1, value_key="v", width="third"),
+            DashboardTile(2, "card", query_id=1, value_key="v", width="third"),
             DashboardTile(3, "chart", chart_id=1, width="two_thirds", height="tall"),
             DashboardTile(4, "table", query_id=1, width="full"),
             DashboardTile(5, "note", text="Hi"),
@@ -444,7 +444,7 @@ def test_an_old_dashboard_opens_as_one_tab_with_a_row_per_tile():
 
 def test_an_old_recipe_still_loads_with_rows(board):
     workspace, _, _, board = board
-    dash.add_tile(board, "kpi", query_id=1, value_key="amt")
+    dash.add_tile(board, "card", query_id=1, value_key="amt")
     dash.add_tile(board, "table", query_id=1)
     data = to_recipe(workspace, "Old")
     for entry in data["dashboards"]:  # as a recipe saved before tabs
@@ -457,7 +457,7 @@ def test_an_old_recipe_still_loads_with_rows(board):
 
 def test_a_new_recipe_keeps_tabs_rows_and_new_blocks(board):
     workspace, sales, _, board = board
-    kpi = dash.add_tile(board, "kpi", query_id=1, value_key="amt")
+    kpi = dash.add_tile(board, "card", query_id=1, value_key="amt")
     dash.add_tile(board, "note", text="next to it", row_id=dash.row_of(board, kpi.tile_id).row_id)
     other, _ = dash.add_tab(board, "Raw data")
     dash.add_tile(
@@ -475,7 +475,7 @@ def test_a_new_recipe_keeps_tabs_rows_and_new_blocks(board):
     copy = next(iter(fresh.dashboards.values()))
     assert [tab.name for tab in copy.tabs] == ["Overview", "Raw data"]
     first_row = copy.tabs[0].rows[0]
-    assert [copy.tile(i).kind for i in first_row.tile_ids] == ["kpi", "note"]
+    assert [copy.tile(i).kind for i in first_row.tile_ids] == ["card", "note"]
     assert first_row.height == "L"
     table, block = [copy.tile(i) for i in dash.tab_tile_ids(copy.tabs[1])]
     assert fresh.datasets[table.dataset_id].name == "sales"  # pointed at the new data

@@ -48,7 +48,9 @@ a Filter block: f (its controls); Flag counts: flag_counts, flag_total; Flagged 
 {% endif %}
 {% else %}
 <div class="flex min-w-0 flex-wrap items-center gap-2">
-  {% if tile.kind != "kpi" %}
+  {% if tile.kind == "multi_card" %}
+  <h2 class="card-title min-w-0 flex-1 truncate text-base" title="{{ tile.title|default:view.name }}">{{ tile.title|default:view.name|default:"Removed" }}</h2>
+  {% elif tile.kind != "card" and tile.kind != "kpi" %}
   <h2 class="card-title min-w-0 flex-1 truncate text-base" title="{{ view.name }}">{{ view.name|default:"Removed" }}</h2>
   {% endif %}
   {% if view.name and not view.problem %}
@@ -59,6 +61,8 @@ a Filter block: f (its controls); Flag counts: flag_counts, flag_total; Flagged 
   {% elif tile.kind == "table" %}
   {% url 'my_insights:tile_export' dashboard.dashboard_id tile.tile_id 'csv' as csv_url %}{% url 'my_insights:tile_export' dashboard.dashboard_id tile.tile_id 'xlsx' as xlsx_url %}
   {% include "my_insights/partials/export_menu.html" with csv_url=csv_url xlsx_url=xlsx_url with_clicks=True button_class='btn-ghost btn-xs' %}
+  <a href="{% url 'my_insights:query' %}?open={{ tile.query_id }}" class="btn btn-ghost btn-xs" title="Open this query to change it">Open ↗</a>
+  {% elif tile.kind == "multi_card" and tile.source == "query" %}
   <a href="{% url 'my_insights:query' %}?open={{ tile.query_id }}" class="btn btn-ghost btn-xs" title="Open this query to change it">Open ↗</a>
   {% endif %}
   {% endif %}
@@ -74,12 +78,8 @@ a Filter block: f (its controls); Flag counts: flag_counts, flag_total; Flagged 
 {% if view.problem %}
 <div role="alert" class="alert alert-soft alert-warning items-start text-sm"><span>{{ view.problem }}</span></div>
 
-{% elif tile.kind == "kpi" %}
-<div class="stat place-items-start p-0" title="The grand total of “{{ view.kpi_label }}” from the query “{{ view.name }}”{% if view.filtered_by %}, filtered by {{ view.filtered_by|join:', ' }}{% endif %}">
-  <div class="stat-title truncate {% if tile|tile_strong %}text-current opacity-80{% endif %}">{{ view.kpi_label }}</div>
-  <div class="stat-value truncate tabular-nums {% if not tile|tile_strong %}text-primary{% endif %}">{{ view.kpi_value }}</div>
-  <div class="stat-desc truncate {% if tile|tile_strong %}text-current opacity-80{% endif %}">{% if tile.subtitle %}{{ tile.subtitle }}{% else %}From <a href="{% url 'my_insights:query' %}?open={{ tile.query_id }}" class="link link-hover" title="Open this query">{{ view.name }}</a>{% endif %}</div>
-</div>
+{% elif tile.kind == "card" or tile.kind == "multi_card" %}
+{% include "my_insights/partials/card_body.html" %}
 
 {% elif tile.kind == "chart" %}
 {{ view.option|json_script:option_id }}

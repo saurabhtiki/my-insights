@@ -45,9 +45,9 @@ the drag script sets its row when the block lands in another row.
     <div data-row-blocks data-row-id="{{ r.row.row_id }}" class="flex flex-col gap-4 md:flex-row">
       {% for t in r.items %}{% with tile=t.tile %}
       <article data-tile="{{ tile.tile_id }}" data-fields="{{ t.fields }}"
-               {% if edit and tile.kind == "kpi" or edit and tile.kind == "note" %}x-data="tileEditor()"{% endif %}
+               {% if edit and tile.kind in "card multi_card note" %}x-data="tileEditor()"{% endif %}
                class="card card-border flex min-w-0 flex-col md:flex-1 md:basis-0 {{ tile|tile_color }}
-                      {% if edit %}border-dashed border-primary/40 {% if r.row.height == 'S' %}min-h-[140px]{% elif r.row.height == 'L' %}min-h-[540px]{% else %}min-h-[340px]{% endif %}
+                      {% if edit %}border-dashed border-primary/40
                       {% elif r.row.height == 'S' %}max-h-[140px] md:h-[140px]{% elif r.row.height == 'L' %}max-h-[540px] md:h-[540px]{% else %}max-h-[340px] md:h-[340px]{% endif %}">
         {% if edit %}
         <input type="hidden" name="place" value="{{ r.row.row_id }}:{{ tile.tile_id }}" data-place>
@@ -56,16 +56,9 @@ the drag script sets its row when the block lands in another row.
           <span data-tile-handle class="cursor-grab select-none text-base-content/50" title="Drag to move this block, also into another row">⠿</span>
           <span class="badge badge-ghost badge-sm" title="{{ t.kind_label }} block">{{ t.icon }} {{ t.kind_label }}</span>
           <span class="flex-1"></span>
-          {% if tile.kind == "kpi" or tile.kind == "note" %}
-          <div class="dropdown dropdown-end">
-            <div tabindex="0" role="button" class="btn btn-ghost btn-xs btn-square" aria-label="Card colour"
-                 title="Colour of this card, e.g. green for sales, red for returns">🎨</div>
-            <div tabindex="0" class="dropdown-content z-30 mt-1 w-60 rounded-box border border-base-300 bg-base-100 p-3 text-base-content shadow-lg">
-              {% include "my_insights/partials/color_picker.html" with prefix=t.prefix color=tile.color tone=tile.tone save=True %}
-            </div>
-          </div>
-          <button type="button" class="btn btn-ghost btn-xs btn-square" x-show="!editing" @click="edit()" aria-label="Edit the text"
-                  title="{% if tile.kind == 'note' %}Change the note: text, formatting and live values{% else %}Change the KPI's title and small line{% endif %}">✎</button>
+          {% if tile.kind == "card" or tile.kind == "multi_card" or tile.kind == "note" %}
+          <button type="button" class="btn btn-ghost btn-xs btn-square" x-show="!editing" @click="edit()" aria-label="Edit this block"
+                  title="{% if tile.kind == 'note' %}Change the note: text, formatting, live values and colour{% elif tile.kind == 'card' %}Change the card's title, small line, number style and colour{% else %}Change the card's title, lines to show and colour{% endif %}">✎</button>
           {% endif %}
           {% if tabs|length > 1 %}
           <div class="dropdown dropdown-end">
@@ -81,25 +74,42 @@ the drag script sets its row when the block lands in another row.
                   hx-post="{% url 'my_insights:tile_remove' dashboard.dashboard_id tile.tile_id %}" hx-target="#dashboard-grid" hx-swap="outerHTML"
                   hx-confirm="Remove this block from the dashboard? The chart or query itself is kept." title="Remove this block (the saved chart or query is kept)">✕</button>
         </div>
-        {% if tile.kind == "kpi" or tile.kind == "note" %}
+        {% if tile.kind == "card" or tile.kind == "multi_card" or tile.kind == "note" %}
         {# click-to-edit: shown only after ✎; saved with Save, undone with Cancel #}
         <div data-tile-editor x-show="editing" x-cloak class="space-y-2 bg-base-100 px-3 py-3 text-base-content">
-          {% if tile.kind == "kpi" %}
+          {% if tile.kind == "card" %}
           <input name="t{{ tile.tile_id }}_title" value="{{ tile.title }}" maxlength="100" class="input input-sm w-full"
-                 placeholder="Title (empty = the value's name)" aria-label="KPI title" title="The words above the number. Leave empty to use the value's name">
+                 placeholder="Title (empty = the value's name)" aria-label="Card title" title="The words above the number. Leave empty to use the value's name">
           <input name="t{{ tile.tile_id }}_subtitle" value="{{ tile.subtitle }}" maxlength="120" class="input input-sm w-full"
-                 placeholder="Small line under it (optional)" aria-label="KPI note" title="Optional: a small line under the number, e.g. April to date">
+                 placeholder="Small line under it (optional)" aria-label="Card small line" title="Optional: a small line under the number, e.g. April to date">
+          <label class="label cursor-pointer gap-2 text-sm" title="Show ₹ 1,20,34,500 instead of ₹ 1.2 Cr. The full number is always shown on hover">
+            <input type="checkbox" name="t{{ tile.tile_id }}_full" value="1" class="checkbox checkbox-sm" {% if tile.full_number %}checked{% endif %}> Show the full number
+          </label>
+          <p class="text-xs text-base-content/60">To show another number, remove this card and add a new one.</p>
+          {% elif tile.kind == "multi_card" %}
+          <input name="t{{ tile.tile_id }}_title" value="{{ tile.title }}" maxlength="100" class="input input-sm w-full"
+                 placeholder="Title (empty = the dataset's or query's name)" aria-label="Card title" title="The words above the lines">
+          <label class="flex items-center gap-2 text-sm" title="How many lines to show: the largest first number first">Lines to show
+            <input type="number" name="t{{ tile.tile_id }}_lines" value="{{ tile.line_count }}" min="1" max="{{ max_lines }}" class="input input-sm w-20">
+          </label>
+          <p class="text-xs text-base-content/60">To change the numbers, remove this card and add a new one.</p>
           {% else %}
           {% include "my_insights/partials/note_editor.html" %}
           {% endif %}
+          <div class="space-y-1">
+            <div class="text-xs text-base-content/60" title="Colour of this block, e.g. green for sales, red for returns">Colour</div>
+            {% include "my_insights/partials/color_picker.html" with prefix=t.prefix color=tile.color tone=tile.tone %}
+          </div>
           <div class="flex justify-end gap-2">
             <button type="button" class="btn btn-ghost btn-xs" @click="cancel()" title="Close without saving the changes">Cancel</button>
-            <button type="button" class="btn btn-primary btn-xs" @click="htmx.trigger($el.closest('form'), 'layout-changed')" title="Save the text">Save</button>
+            <button type="button" class="btn btn-primary btn-xs" @click="htmx.trigger($el.closest('form'), 'layout-changed')" title="Save the changes (text and colour)">Save</button>
           </div>
         </div>
         {% endif %}
         {% endif %}
-        <div data-tile-body {% if edit and tile.kind == "kpi" or edit and tile.kind == "note" %}x-show="!editing"{% endif %} class="card-body min-h-0 min-w-0 flex-1 gap-2 overflow-auto p-4"
+        {# Edit mode: the body keeps the row's height (S / M / L), the edit bar sits above it #}
+        <div data-tile-body {% if edit and tile.kind in "card multi_card note" %}x-show="!editing"{% endif %}
+             class="card-body min-h-0 min-w-0 gap-2 overflow-auto p-4 {% if not edit %}flex-1{% elif r.row.height == 'S' %}max-h-[140px] md:h-[140px]{% elif r.row.height == 'L' %}max-h-[540px] md:h-[540px]{% else %}max-h-[340px] md:h-[340px]{% endif %}"
              hx-get="{% url 'my_insights:dashboard_tile' dashboard.dashboard_id tile.tile_id %}"
              hx-trigger="load, tile-reload" hx-vals="js:{clicks: dashboardClicks()}" hx-swap="innerHTML" hx-target="this" hx-sync="this:replace">
           <div class="skeleton h-5 w-40"></div>
@@ -120,7 +130,7 @@ the drag script sets its row when the block lands in another row.
   {% elif not tiles %}
   <div class="rounded-box border border-dashed border-base-300 bg-base-100 p-8 text-center text-sm text-base-content/60">
     This tab has no blocks yet.
-    <a href="?edit=1&tab={{ tab.tab_id }}" class="link link-primary" title="Add, move, resize or remove blocks">Edit</a> the dashboard to add charts, tables, KPIs, notes and filters.
+    <a href="?edit=1&tab={{ tab.tab_id }}" class="link link-primary" title="Add, move, resize or remove blocks">Edit</a> the dashboard to add charts, tables, cards, notes and filters.
   </div>
   {% endif %}
 </{% if edit %}form{% else %}div{% endif %}>

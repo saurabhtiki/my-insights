@@ -1,11 +1,26 @@
 {% comment %}
-Edit mode: a Note tile's editor (inside dashboard_grid.html's ✎ box). Needs tile, t (its
-values_json), dashboard, value_choices, max_note_values.
+Edit mode: a Note tile's editor (inside dashboard_grid.html's ✎ box, and the Add block box).
+Needs tile (tile_id, text, dataset_id), t (its values_json), dashboard, note_datasets,
+max_note_values.
 The toolbar only adds simple marks to the text (**bold**, _italic_, __underline__, # sizes,
 - bullets, 1. numbers); the preview under the box shows how the note will look.
-"Insert value" puts [[name]] in the text: on the dashboard it becomes that value's number.
+"＋ Insert value" picks field → measure (value_picker.html) and puts {name} in the text: on the
+dashboard it becomes that value's number, worked out from the note's dataset. A {Sum of Amount}
+typed by hand works too.
 {% endcomment %}
-<div data-note-editor x-data="noteEditor({{ t.values_json }}, {{ max_note_values }})" @note-reset="reset()" class="space-y-2">
+<div data-note-editor x-data="noteEditor({{ t.values_json }}, {{ max_note_values }})" @note-reset="reset()" @note-insert="add($event.detail)" class="space-y-2">
+  <label class="flex flex-wrap items-center gap-2 text-sm" title="Every {value} in this note is worked out from this dataset">
+    <span class="text-base-content/70">Values from</span>
+    {% if note_datasets %}
+    <select name="t{{ tile.tile_id }}_dataset" class="select select-sm min-w-0 flex-1" aria-label="The note's dataset"
+            @change="refresh(); const p = $root.querySelector('[data-picker]'); if (p) htmx.trigger(p, 'picker-reload')">
+      {% for d in note_datasets %}<option value="{{ d.dataset_id }}" {% if d.dataset_id == tile.dataset_id %}selected{% endif %}>{{ d.name }}</option>{% endfor %}
+    </select>
+    {% else %}
+    <span class="text-base-content/60">no data loaded yet (upload a file for live values)</span>
+    {% endif %}
+  </label>
+
   <div class="flex flex-wrap items-center gap-1" role="toolbar" aria-label="Formatting">
     <button type="button" class="btn btn-xs btn-square font-bold" @click="wrap('**')" title="Bold: select words, then click (adds **words**)">B</button>
     <button type="button" class="btn btn-xs btn-square italic" @click="wrap('_')" title="Italic: select words, then click (adds _words_)">I</button>
@@ -20,35 +35,36 @@ The toolbar only adds simple marks to the text (**bold**, _italic_, __underline_
     </select>
     <button type="button" class="btn btn-xs" @click="list('- ')" title="Bullets for the lines you are on (adds - at the start). Click again to remove">• List</button>
     <button type="button" class="btn btn-xs" @click="list('1. ')" title="Numbers for the lines you are on (adds 1. 2. …). Click again to remove">1. List</button>
+    {% if note_datasets %}
+    <button type="button" class="btn btn-xs btn-primary btn-soft" @click="picking = !picking" :disabled="values.length >= max"
+            title="Pick a field and a measure, e.g. Amount → Sum. It goes where the cursor is, as {Sum of Amount}">＋ Insert value</button>
+    {% endif %}
   </div>
 
   <textarea name="t{{ tile.tile_id }}_text" rows="6" maxlength="2000" class="textarea textarea-sm w-full font-mono" aria-label="Note text" x-ref="text"
             hx-post="{% url 'my_insights:note_preview' dashboard.dashboard_id tile.tile_id %}" hx-trigger="input changed delay:300ms, note-refresh"
             hx-target="#note-preview-{{ tile.tile_id }}" hx-swap="innerHTML" hx-sync="this:replace"
-            title="Type the note. New lines are kept and links (https://…) become clickable. Use the buttons above for bold, sizes and lists">{{ tile.text }}</textarea>
+            title="Type the note. New lines are kept and links (https://…) become clickable. A value is written {Measure of Field}, e.g. {Sum of Amount}">{{ tile.text }}</textarea>
 
-  {% if value_choices %}
-  <div class="flex flex-wrap items-center gap-1">
-    <select x-ref="pick" class="select select-xs min-w-0 flex-1" aria-label="Value to insert"
-            title="A saved query's value, worked out like a KPI (its grand total). It follows the dashboard's filters and clicks">
-      {% for choice in value_choices %}<option value="{{ choice.ref }}" data-label="{{ choice.label }}">{{ choice.text }}</option>{% endfor %}
-    </select>
-    <button type="button" class="btn btn-xs" @click="insert()" :disabled="values.length >= max"
-            title="Put this value where the cursor is, e.g. Avg price is [[Avg of Price]] → Avg price is ₹ 1,245.50">＋ Insert value</button>
+  {% if note_datasets %}
+  <div x-show="picking" x-cloak class="rounded-box border border-base-300 bg-base-200/40 p-3">
+    <div hx-get="{% url 'my_insights:value_picker' %}?mode=note&prefix=n{{ tile.tile_id }}_&dataset_field=t{{ tile.tile_id }}_dataset"
+         hx-trigger="intersect once" hx-include="[name='t{{ tile.tile_id }}_dataset']" hx-swap="outerHTML">
+      <span class="loading loading-spinner loading-xs" aria-label="Loading"></span>
+    </div>
   </div>
-  {% else %}
-  <p class="text-xs text-base-content/60">To show live numbers here, save a query with a value first, e.g. Avg of Selling price.</p>
   {% endif %}
+
   <ul class="flex flex-wrap gap-1" x-show="values.length" aria-label="Live values in this note">
     <template x-for="(value, index) in values" :key="value.label">
-      <li class="badge badge-outline gap-1">
+      <li class="badge badge-outline gap-1" :title="describe(value)">
         <span x-text="value.label"></span>
         <button type="button" class="cursor-pointer opacity-70 hover:opacity-100" @click="rename(index)" :aria-label="'Rename ' + value.label" title="Rename this value (the text changes too)">✎</button>
         <button type="button" class="cursor-pointer opacity-70 hover:opacity-100" @click="remove(index)" :aria-label="'Remove ' + value.label" title="Remove this value and its place in the text">✕</button>
       </li>
     </template>
   </ul>
-  <p class="text-xs text-warning" x-show="values.length >= max" x-cloak>A note can hold {{ max_note_values }} live values. Remove one to add another.</p>
+  <p class="text-xs text-warning" x-show="values.length >= max" x-cloak>A note can hold {{ max_note_values }} inserted values. Remove one to add another.</p>
   <input type="hidden" name="t{{ tile.tile_id }}_values" x-ref="values" value="{{ t.values_json }}" :value="JSON.stringify(values)">
 
   <div class="text-xs text-base-content/60">Preview</div>

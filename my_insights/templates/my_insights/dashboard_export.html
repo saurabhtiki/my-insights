@@ -1,7 +1,7 @@
 {% comment %}
 A dashboard saved as one HTML file (export_views.dashboard_export). It stands alone: no
 links back to the app. Charts are drawn by ECharts from the internet, so hover works; the
-numbers, tables, KPIs and notes are in the file itself.
+numbers, tables, cards and notes are in the file itself.
 {% endcomment %}{% load my_insights %}<!doctype html>
 <html lang="en">
 <head>
@@ -70,16 +70,13 @@ numbers, tables, KPIs and notes are in the file itself.
         <div class="min-w-0 break-words text-sm leading-relaxed [&_a]:underline {% if tile|tile_strong %}[&_a]:text-inherit{% else %}[&_a]:text-primary{% endif %}">{{ view.note_html }}</div>
         {% for text in view.skipped %}<span class="badge {% if tile|tile_strong %}badge-neutral{% else %}badge-warning badge-soft{% endif %} badge-sm">{{ text }}</span>{% endfor %}
         {% else %}
-        {% if tile.kind != "kpi" %}<h2 class="card-title min-w-0 text-base">{{ view.name|default:"Removed" }}</h2>{% endif %}
+        {% if tile.kind == "multi_card" %}<h2 class="card-title min-w-0 text-base">{{ tile.title|default:view.name|default:"Removed" }}</h2>
+        {% elif tile.kind != "card" and tile.kind != "kpi" %}<h2 class="card-title min-w-0 text-base">{{ view.name|default:"Removed" }}</h2>{% endif %}
         {% for text in view.skipped %}<span class="badge {% if tile|tile_strong %}badge-neutral{% else %}badge-warning badge-soft{% endif %} badge-sm">{{ text }}</span>{% endfor %}
         {% if view.problem %}
         <div role="alert" class="alert alert-soft alert-warning text-sm"><span>{{ view.problem }}</span></div>
-        {% elif tile.kind == "kpi" %}
-        <div class="stat place-items-start p-0">
-          <div class="stat-title {% if tile|tile_strong %}text-current opacity-80{% endif %}">{{ view.kpi_label }}</div>
-          <div class="stat-value tabular-nums {% if not tile|tile_strong %}text-primary{% endif %}">{{ view.kpi_value }}</div>
-          <div class="stat-desc {% if tile|tile_strong %}text-current opacity-80{% endif %}">{% if tile.subtitle %}{{ tile.subtitle }}{% else %}From {{ view.name }}{% endif %}</div>
-        </div>
+        {% elif tile.kind == "card" or tile.kind == "multi_card" %}
+        {% include "my_insights/partials/card_body.html" with file=True %}
         {% elif tile.kind == "chart" %}
         {{ view.option|json_script:item.option_id }}
         {{ view.click|json_script:item.click_id }}

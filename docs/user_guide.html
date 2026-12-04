@@ -179,7 +179,10 @@ Saved things (queries, charts, dashboards, rules) stay. Only the data has to com
   <p class="lead">A dashboard puts several charts, tables and numbers on one page.</p>
   <ol class="steps">
     <li>On the home page press <span class="btn">＋ New dashboard</span>, or use "Add to dashboard" on a chart or query.</li>
-    <li>Press <span class="btn">✎ Edit</span>, then <span class="btn">＋ Add block</span>. A block can be a chart, a table, a <b>KPI</b> number (e.g. "Total sales ₹4.2 Cr"), a note, a filter, or flags.</li>
+    <li>Press <span class="btn">✎ Edit</span>, then <span class="btn">＋ Add block</span>. A block can be a chart, a table, a <b>card</b>, a <b>multi-row card</b>, a note, a filter, or flags.</li>
+    <li>A <b>card</b> shows one number. Pick a <b>field</b> first, then a <b>measure</b>: e.g. <code>Amount</code> → <code>Sum</code> gives <b>₹ 1.2 Cr</b>. Only measures that fit the field are listed (a text field like Branch has Count, not Average). Add "Only rows where" to count some rows, e.g. Status is Paid. Point at the number to see it in full (₹ 1,20,34,500).</li>
+    <li>A <b>multi-row card</b> shows up to 4 numbers side by side, or one line per group, e.g. <i>Delhi ₹ 40 L · Pune ₹ 30 L</i>, largest first. Click a line to filter the other blocks in the tab.</li>
+    <li>In a <b>note</b>, press <span class="btn">＋ Insert value</span> to put a live number in the text, e.g. "Sales this year: {Sum of Amount}". You can also type <code>{Sum of Amount}</code> yourself; a typo shows ⚠ with the reason when you point at it.</li>
     <li>A table shows a <b>dataset</b> (raw rows, e.g. every sale line) or a <b>query</b> (calculated results, e.g. sales per branch). Use S / M / L, Lines and Columns above it to change how it looks.</li>
     <li>Blocks sit in <b>rows</b>: 1 to 5 side by side, all the same width. Three blocks in a row are 33% each. Pick each row's height: S, M or L.</li>
     <li>Drag a block by ⠿ into another row; it takes that row's size. A full row (5 blocks) says no. Move rows with ↑ ↓. Press <span class="btn">Done</span>.</li>

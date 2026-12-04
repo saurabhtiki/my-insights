@@ -33,7 +33,7 @@
     <div class="flex shrink-0 flex-wrap items-center gap-2">
       {% if edit %}
       <button type="button" class="btn btn-sm" onclick="openAddBlock(0)"
-              title="Add a chart, table, KPI, note or filter in a new row at the bottom of this tab">＋ Add block</button>
+              title="Add a chart, table, card, note or filter in a new row at the bottom of this tab">＋ Add block</button>
       <a href="{% url 'my_insights:dashboard' dashboard.dashboard_id %}?tab={{ tab.tab_id }}" class="btn btn-primary btn-sm" title="Leave Edit mode and see the dashboard">Done</a>
       {% else %}
       <form method="post" action="{% url 'my_insights:dashboard_export' dashboard.dashboard_id %}" x-data
@@ -97,6 +97,8 @@
         this.set(tile, null);
       },
       clearAll() { Object.keys(this.clicks).forEach((tile) => this.clear(Number(tile))); },
+      // a multi-row card's line: is it the click filter of its card?
+      isPicked(tile, label) { return (this.clicks[tile] || []).some((item) => item.label === label); },
       // Edit mode: a removed chart tile's click filter goes with it.
       forgetRemoved() {
         Object.keys(this.clicks).forEach((tile) => {
@@ -108,6 +110,12 @@
   document.body.addEventListener("htmx:afterSwap", (event) => {
     if (event.detail.target.id === "dashboard-grid" && window.Alpine) Alpine.store("dash").forgetRemoved();
   });
+  // A multi-row card's line: filter the other blocks of the tab by it (click again: clear).
+  function pickLine(row) {
+    const tile = Number(row.dataset.tileId), item = JSON.parse(row.dataset.click);
+    const store = Alpine.store("dash");
+    store.set(tile, store.isPicked(tile, item.label) ? null : [item]);
+  }
   function dashboardClicks() { return window.Alpine ? Alpine.store("dash").json() : "[]"; }
   // Reload the tiles whose data has one of these fields (not the one clicked).
   function reloadTiles(columns, except) {
@@ -129,38 +137,46 @@
     document.getElementById("add-tile-dialog").showModal();
   }
 
-  // Edit mode: the ✎ editor of a KPI / note tile. Cancel puts the old text back.
+  // Edit mode: the ✎ editor of a card / note tile. Cancel puts the old text back.
   function tileEditor() {
     let before = [];
-    const fields = (root) => [...root.querySelectorAll("[data-tile-editor] input, [data-tile-editor] textarea")];
+    const fields = (root) => [...root.querySelectorAll("[data-tile-editor] input:not([data-picker] *), [data-tile-editor] textarea, [data-tile-editor] select:not([data-picker] *)")];
+    const ticked = (field) => field.type === "checkbox" || field.type === "radio";
+    const value = (field) => (ticked(field) ? field.checked : field.value);
     return {
       editing: false,
       edit() {
-        before = fields(this.$root).map((field) => field.value);
+        before = fields(this.$root).map(value);
         this.editing = true;
         // a note's preview is drawn when its editor opens, not on page load
         this.$root.querySelectorAll("[data-note-editor] textarea").forEach((box) => htmx.trigger(box, "note-refresh"));
         this.$nextTick(() => { const first = fields(this.$root)[0]; if (first) first.focus(); });
       },
       cancel() {
-        fields(this.$root).forEach((field, index) => { field.value = before[index]; });
+        fields(this.$root).forEach((field, index) => {
+          if (ticked(field)) field.checked = before[index]; else field.value = before[index];
+        });
+        // the colour swatches keep their own state (x-model): tell them the old colour is back
+        this.$root.querySelectorAll("[data-tile-editor] input[type=radio]:checked").forEach((field) =>
+          field.dispatchEvent(new Event("change")));
         this.$root.querySelectorAll("[data-note-editor]").forEach((note) => note.dispatchEvent(new CustomEvent("note-reset")));
         this.editing = false;
       },
     };
   }
 
-  // A Note tile's editor: the toolbar adds marks to the text, "Insert value" adds [[name]].
+  // A Note tile's editor: the toolbar adds marks to the text, "Insert value" adds {name}.
   // Marks: **bold** _italic_ __underline__; at a line's start "# " Heading, "## " Large,
   // "-# " Small, "- " bullet, "1. " numbered. The server turns them into the note.
   const SIZE_MARK = /^(# |## |-# )/;
   const LIST_MARK = /^(- |\d{1,4}\. )/;
   const LABEL_LENGTH = 100;  // the server keeps value names to this, spaces collapsed
-  const cleanLabel = (text) => text.replace(/[\[\]]/g, "").replace(/\s+/g, " ").trim();
+  const cleanLabel = (text) => text.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
   function noteEditor(values, max) {
     return {
       values,
       max,
+      picking: false,
       box() { return this.$refs.text; },
       refresh() {
         this.box().focus();
@@ -168,7 +184,12 @@
       },
       reset() {
         try { this.values = JSON.parse(this.$refs.values.value || "[]"); } catch (error) { this.values = []; }
+        this.picking = false;
         this.$nextTick(() => htmx.trigger(this.box(), "note-refresh"));
+      },
+      describe(value) {
+        const tests = (value.filters || []).length;
+        return value.label + (tests ? ` (${tests} test${tests > 1 ? "s" : ""}: only some rows)` : "");
       },
       wrap(mark) {
         const box = this.box(), start = box.selectionStart, end = box.selectionEnd;
@@ -200,18 +221,21 @@
           return lines.map((line, index) => (numbered ? `${index + 1}. ` : "- ") + line.replace(LIST_MARK, ""));
         });
       },
-      insert() {
-        const choice = this.$refs.pick && this.$refs.pick.selectedOptions[0];
-        if (!choice || this.values.length >= this.max) return;
-        const base = cleanLabel(choice.dataset.label || choice.textContent);
+      // "Insert" in the picker: the server sends the value (event note-insert)
+      add(value) {
+        if (!value || this.values.length >= this.max) return;
+        const base = cleanLabel(value.label || "Value");
         let label = base.slice(0, LABEL_LENGTH), number = 2;
-        while (this.values.some((value) => value.label === label)) {
+        while (this.values.some((item) => item.label === label)) {
           const suffix = ` ${number++}`;
           label = base.slice(0, LABEL_LENGTH - suffix.length).trim() + suffix;
         }
-        this.values.push({ ref: choice.value, label });
+        // only the value's own fields (htmx also puts the element that asked, "elt", in it)
+        const { column, agg, number_format, filters } = value;
+        this.values.push({ label, column, agg, number_format, filters: filters || [] });
         const box = this.box();
-        box.setRangeText(`[[${label}]]`, box.selectionStart, box.selectionEnd, "end");
+        box.setRangeText(`{${label}}`, box.selectionStart, box.selectionEnd, "end");
+        this.picking = false;
         this.refresh();
       },
       rename(index) {
@@ -223,13 +247,13 @@
           return;
         }
         this.values[index].label = name;
-        this.box().value = this.box().value.split(`[[${old}]]`).join(`[[${name}]]`);
+        this.box().value = this.box().value.split(`{${old}}`).join(`{${name}}`);
         this.refresh();
       },
       remove(index) {
         const old = this.values[index].label;
         this.values.splice(index, 1);
-        this.box().value = this.box().value.split(`[[${old}]]`).join("");
+        this.box().value = this.box().value.split(`{${old}}`).join("");
         this.refresh();
       },
     };

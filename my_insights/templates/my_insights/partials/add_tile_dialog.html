@@ -1,4 +1,5 @@
-{% comment %}Edit mode's "Add block" box. Needs tile_kinds, charts, queries, table_datasets, kpi_choices,
+{% comment %}Edit mode's "Add block" box. Needs tile_kinds, charts, queries, table_datasets, card_choices,
+card_picker, multi_picker,
 filter_fields, dashboard, tab. openAddBlock(row id) opens it for one row (0 = a new row at the
 bottom of this tab).{% endcomment %}
 <dialog id="add-tile-dialog" class="modal" aria-labelledby="add-tile-title">
@@ -66,22 +67,67 @@ bottom of this tab).{% endcomment %}
       </fieldset>
     </div>
 
-    <div class="space-y-2" x-show="kind === 'kpi'" x-cloak>
-      {% if kpi_choices %}
-      <fieldset class="fieldset">
-        <legend class="fieldset-legend">Number to show</legend>
-        <select name="kpi_value" class="select w-full" title="A value of a saved query. The block shows its grand total (Group by is ignored).">
-          {% for key, label in kpi_choices %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+    <div class="space-y-3" x-show="kind === 'card'" x-cloak x-data="{ cardSource: 'dataset' }">
+      <div class="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Where the number comes from">
+        <label class="flex cursor-pointer items-start gap-2 rounded-box border p-3" :class="cardSource === 'dataset' ? 'border-primary bg-primary/5' : 'border-base-300'"
+               title="Pick a field and a measure, e.g. Amount → Sum">
+          <input type="radio" name="card_source" value="dataset" class="radio radio-sm mt-0.5" x-model="cardSource">
+          <span><b>Field → measure</b><br><span class="text-xs text-base-content/60">Straight from a dataset. Example: Sum of Amount.</span></span>
+        </label>
+        <label class="flex cursor-pointer items-start gap-2 rounded-box border p-3" :class="cardSource === 'query' ? 'border-primary bg-primary/5' : 'border-base-300'"
+               title="A value of a saved query: its grand total">
+          <input type="radio" name="card_source" value="query" class="radio radio-sm mt-0.5" x-model="cardSource">
+          <span><b>Saved query</b><br><span class="text-xs text-base-content/60">A value of a query you saved.</span></span>
+        </label>
+      </div>
+      <div x-show="cardSource === 'dataset'">{{ card_picker }}</div>
+      <fieldset class="fieldset" x-show="cardSource === 'query'" x-cloak>
+        <legend class="fieldset-legend">Value</legend>
+        {% if card_choices %}
+        <select name="card_value" class="select w-full" title="A value of a saved query. The card shows its grand total (Group by is ignored).">
+          {% for key, label in card_choices %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
         </select>
-        <p class="label">The grand total, e.g. Sum of Amount over all rows that pass the query's filters.</p>
+        {% else %}
+        <p class="text-sm text-base-content/60">No saved query has a value yet. Use Field → measure, or save a query first.</p>
+        {% endif %}
       </fieldset>
-      <input name="title" maxlength="100" class="input w-full" placeholder="Title (empty = the value's name)" aria-label="KPI title"
+      <input name="card_title" maxlength="100" class="input w-full" placeholder="Title (empty = the value's name)" aria-label="Card title"
              title="The words above the number, e.g. Total sales">
-      <input name="subtitle" maxlength="120" class="input w-full" placeholder="Small line under it (optional), e.g. April to date" aria-label="KPI note"
+      <input name="card_subtitle" maxlength="120" class="input w-full" placeholder="Small line under it (optional), e.g. April to date" aria-label="Card small line"
              title="Optional: a small line under the number">
-      {% else %}
-      <p class="text-sm text-base-content/60">A KPI shows a value of a saved query. Save a query with a value first, e.g. Sum of Amount.</p>
-      {% endif %}
+      <label class="label cursor-pointer gap-2 text-sm" title="Show ₹ 1,20,34,500 instead of ₹ 1.2 Cr. The full number is always shown on hover">
+        <input type="checkbox" name="card_full" value="1" class="checkbox checkbox-sm"> Show the full number
+      </label>
+    </div>
+
+    <div class="space-y-3" x-show="kind === 'multi_card'" x-cloak x-data="{ multiSource: 'dataset' }">
+      <div class="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Where the numbers come from">
+        <label class="flex cursor-pointer items-start gap-2 rounded-box border p-3" :class="multiSource === 'dataset' ? 'border-primary bg-primary/5' : 'border-base-300'"
+               title="Pick 1 to 4 numbers, and optionally one line per group">
+          <input type="radio" name="multi_source" value="dataset" class="radio radio-sm mt-0.5" x-model="multiSource">
+          <span><b>Field → measure</b><br><span class="text-xs text-base-content/60">Example: Sales and Qty per Branch.</span></span>
+        </label>
+        <label class="flex cursor-pointer items-start gap-2 rounded-box border p-3" :class="multiSource === 'query' ? 'border-primary bg-primary/5' : 'border-base-300'"
+               title="A saved query's answer: its first Group by gives the lines, its first 4 numbers the columns">
+          <input type="radio" name="multi_source" value="query" class="radio radio-sm mt-0.5" x-model="multiSource">
+          <span><b>Saved query</b><br><span class="text-xs text-base-content/60">Its groups as lines, up to 4 numbers.</span></span>
+        </label>
+      </div>
+      <div x-show="multiSource === 'dataset'">{{ multi_picker }}</div>
+      <div class="space-y-2" x-show="multiSource === 'query'" x-cloak>
+        {% if queries %}
+        <select name="multi_query_id" class="select w-full" title="The query whose answer the card shows">
+          {% for query in queries %}<option value="{{ query.query_id }}">{{ query.name }}</option>{% endfor %}
+        </select>
+        <label class="flex items-center gap-2 text-sm" title="How many lines to show: the largest first number first">
+          Lines to show <input type="number" name="multi_lines" value="10" min="1" max="20" class="input input-sm w-20">
+        </label>
+        {% else %}
+        <p class="text-sm text-base-content/60">No saved queries yet. Use Field → measure, or save a query first.</p>
+        {% endif %}
+      </div>
+      <input name="multi_title" maxlength="100" class="input w-full" placeholder="Title (empty = the dataset's or query's name)" aria-label="Card title"
+             title="The words above the lines, e.g. Sales by branch">
     </div>
 
     <fieldset class="fieldset" x-show="kind === 'note'" x-cloak>
@@ -98,7 +144,7 @@ bottom of this tab).{% endcomment %}
       </select>
       <p class="label">Filters only this tab, e.g. Branch is one of Delhi. Common filters (above the tabs) filter every tab.</p>
       {% else %}
-      <p class="text-sm text-base-content/60">Add a chart, table or KPI first: a filter tests a field of their data.</p>
+      <p class="text-sm text-base-content/60">Add a chart, table or card first: a filter tests a field of their data.</p>
       {% endif %}
     </fieldset>
 
@@ -106,9 +152,9 @@ bottom of this tab).{% endcomment %}
       Shows the open flags of the data this dashboard uses, from the rules in Exceptions &amp; Flags.
     </p>
 
-    <fieldset class="fieldset" x-show="kind === 'kpi' || kind === 'note'" x-cloak>
+    <fieldset class="fieldset" x-show="kind === 'card' || kind === 'multi_card' || kind === 'note'" x-cloak>
       <legend class="fieldset-legend">Card colour</legend>
-      {% include "my_insights/partials/color_picker.html" with prefix="t0_" color="" tone="soft" save=False %}
+      {% include "my_insights/partials/color_picker.html" with prefix="t0_" color="" tone="soft" %}
     </fieldset>
 
     <div class="modal-action">

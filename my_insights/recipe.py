@@ -32,12 +32,17 @@ from . import (
 )
 from .dashboard import (
     HEIGHTS,
+    MAX_LINES,
+    NUMBER_KINDS,
+    OLD_KINDS,
+    ROWS,
     TILE_COLORS,
     TILE_KINDS,
     TONES,
     WIDTHS,
     clean_tab_name,
     fix_layout,
+    note_values,
     query_tiles,
     source_datasets,
     tile_source,
@@ -213,6 +218,9 @@ def _needed_columns(workspace: Workspace, ordered: list) -> dict[int, set[str]]:
         else:
             add(spec.dataset_id, query_fields(spec))
     for dashboard in workspace.dashboards.values():
+        for tile in dashboard.tiles:
+            if tile.dataset_id in used:
+                add(tile.dataset_id, _card_fields(workspace, tile))
         wanted = {f.column for f in dashboard.filters if f.column}
         wanted |= {t.filter.column for t in dashboard.tiles if t.filter and t.filter.column}
         for dataset in _dashboard_datasets(workspace, dashboard):
@@ -239,6 +247,21 @@ def _needed_columns(workspace: Workspace, ordered: list) -> dict[int, set[str]]:
                     alias, name = column.coalesce_with
                     add(spec.steps[alias - 1].lookup_id, {name})
     return used
+
+
+def _card_fields(workspace, tile) -> set[str]:
+    """The fields a card, multi-row card or note reads from its dataset (a note: its
+    inserted values and the {Measure of Field} typed in its text)."""
+    if tile.kind == "note":
+        values = [v for v in note_values(workspace, tile).values() if not isinstance(v, str)]
+        filters = [item for value in values for item in value.filters]
+    elif tile.kind in NUMBER_KINDS and tile.source == "dataset":
+        values, filters = tile.values, tile.filters
+    else:
+        return set()
+    names = {value.column for value in values if value.column != ROWS}
+    names |= {item.column for item in filters} | {tile.group_by}
+    return {name for name in names if name}
 
 
 def _dashboard_datasets(workspace, dashboard) -> list:
@@ -418,13 +441,22 @@ def _check(data: dict) -> dict:
     dashboards = []
     for at, entry in enumerate(_list(data.get("dashboards", []), "dashboards")):
         where = f"dashboards[{at}]"
-        dashboard = _build(Dashboard, _dict(entry, where) | {"dashboard_id": 0}, where)
+        entry = _dict(entry, where)
+        _drop_old_note_values(entry)
+        dashboard = _build(Dashboard, entry | {"dashboard_id": 0}, where)
         for tile in dashboard.tiles:
-            if tile.kind not in TILE_KINDS:
+            if tile.kind not in TILE_KINDS and tile.kind not in OLD_KINDS:
                 raise _Bad(f"{where} has a tile of unknown kind “{tile.kind}”.")
             _key(tile.value_key, where, empty=True)
             for value in tile.values:
-                _key(value.value_key, where)
+                value.agg = value.agg if value.agg in AGGREGATIONS else "count"
+                if value.number_format not in querying.FORMAT_KEYS:
+                    value.number_format = ""
+                for item in value.filters:
+                    _clean_filter(item, where)
+            for item in tile.filters:
+                _clean_filter(item, where)
+            tile.line_count = max(1, min(tile.line_count, MAX_LINES))
             tile.width = tile.width if tile.width in WIDTHS else "half"
             tile.height = tile.height if tile.height in HEIGHTS else "short"
             tile.color = tile.color if tile.color in TILE_COLORS else ""
@@ -437,8 +469,7 @@ def _check(data: dict) -> dict:
                 raise _Bad(f"{where} shows a dataset that is not in the recipe.")
             if tile.filter is not None:
                 _clean_filter(tile.filter, where)
-            used = [tile.query_id, *(value.query_id for value in tile.values)]
-            if any(q is not None and q not in queries for q in used):
+            if tile.query_id is not None and tile.query_id not in queries:
                 raise _Bad(f"{where} shows a query that is not in the recipe.")
         for item in dashboard.filters:
             _clean_filter(item, where)
@@ -457,6 +488,15 @@ def _check(data: dict) -> dict:
         "charts": charts,
         "dashboards": dashboards,
     }
+
+
+def _drop_old_note_values(entry: dict) -> None:
+    """A recipe from before cards: a note's live values pointed at saved queries
+    ([[label]]). They are left out; the note shows "⚠ older value" where they were."""
+    tiles = entry.get("tiles")
+    for tile in tiles if isinstance(tiles, list) else []:
+        if isinstance(tile, dict) and isinstance(tile.get("values"), list):
+            tile["values"] = [v for v in tile["values"] if isinstance(v, dict) and "column" in v]
 
 
 def _key(value: str, where: str, empty: bool = False) -> str:
@@ -930,13 +970,29 @@ def _build_all(workspace: Workspace, recipe: dict, matches: dict, built: _Built)
             if tile.filter is not None:
                 tile.filter.column = everywhere.get(tile.filter.column, tile.filter.column)
             if tile.dataset_id is not None:
+                _rename_card(tile, renames.get(tile.dataset_id, {}))
                 tile.dataset_id = dataset_ids.get(tile.dataset_id)
             tile.chart_id = chart_ids.get(tile.chart_id) if tile.chart_id is not None else None
             tile.query_id = query_ids.get(tile.query_id) if tile.query_id is not None else None
-            for value in tile.values:
-                value.query_id = query_ids[value.query_id]
         workspace.dashboards[new.dashboard_id] = new
         built.dashboards.append(new.dashboard_id)
+
+
+def _rename_card(tile, moved: dict) -> None:
+    """A card's, multi-row card's or note's fields, where a combined dataset's columns got
+    other names."""
+    if not moved:
+        return
+    for value in tile.values:
+        value.column = moved.get(value.column, value.column)
+        for item in value.filters:
+            item.column = moved.get(item.column, item.column)
+    for item in tile.filters:
+        item.column = moved.get(item.column, item.column)
+    tile.group_by = moved.get(tile.group_by, tile.group_by)
+    for old, new in moved.items():  # a note's typed {Sum of Amount}, or a formula {Margin}
+        tile.text = tile.text.replace(f" of {old}}}", f" of {new}}}")
+        tile.text = tile.text.replace(f"{{{old}}}", f"{{{new}}}")
 
 
 def _moved_columns(entry: dict, link: LinkSpec, made, workspace, renames: dict) -> dict:

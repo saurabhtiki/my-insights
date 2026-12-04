@@ -18,6 +18,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 from django.utils.html import escape, urlize
 from django.utils.safestring import SafeString, mark_safe
@@ -25,13 +26,16 @@ from django.utils.safestring import SafeString, mark_safe
 from . import charting, conf, measures, querying, sql_query
 from .querying import DATE_PARTS, QueryFailed
 from .workspace import (
+    CardValue,
     Dashboard,
     DashboardRow,
     DashboardTab,
     DashboardTile,
     FilterItem,
-    NoteValue,
+    GroupItem,
     QuerySpec,
+    SortItem,
+    ValueItem,
     is_sql,
     spec_dataset_ids,
 )
@@ -45,11 +49,20 @@ TILE_KINDS = {
         "Table",
         "A table you can search, sort and page: a dataset's raw rows or a saved query's results.",
     ),
-    "kpi": ("#", "KPI", "One big number: a value's grand total, e.g. ₹ 1.2 Cr Total sales."),
+    "card": (
+        "#",
+        "Card",
+        "One big number, e.g. ₹ 1.2 Cr Sum of Amount: a field and a measure, or a query's value.",
+    ),
+    "multi_card": (
+        "☰",
+        "Multi-row card",
+        "1 to 4 numbers, or one line per group, e.g. Delhi ₹ 40 L · Pune ₹ 30 L.",
+    ),
     "note": (
         "📝",
         "Note",
-        "Text with simple formatting and live values, e.g. Avg price is [[Avg of Price]].",
+        "Text with simple formatting and live values, e.g. Sales are {Sum of Amount}.",
     ),
     "filter": (
         "⏷",
@@ -59,7 +72,13 @@ TILE_KINDS = {
     "flag_counts": ("⚑", "Flag counts", "Open flags by severity, e.g. High 4 · Medium 12 · Low 3."),
     "flag_rows": ("⚑", "Flagged rows", "A table of open flags: rule, reason, row, group, amount."),
 }
-QUERY_KINDS = {"chart", "table", "kpi"}  # ask a saved chart / query / dataset
+# Blocks of older versions: still listed and removable, never added again.
+OLD_KINDS = {
+    "kpi": ("#", "Old KPI", "A KPI block from an older version. Remove it and add a Card.")
+}
+OLD_BLOCK = "This block is from an older version. Remove it and add a Card."
+QUERY_KINDS = {"chart", "table", "card", "multi_card"}  # ask a saved chart / query / dataset
+NUMBER_KINDS = {"card", "multi_card"}
 FLAG_KINDS = {"flag_counts", "flag_rows"}
 # Row heights: key → (label, tooltip)
 ROW_HEIGHTS = {
@@ -83,8 +102,12 @@ NOTE_LENGTH = 2000
 SUBTITLE_LENGTH = 120
 NEEDS_TEXT = {"contains", "eq", "ne", "gt", "lt", "last_days"}
 MAX_NOTE_VALUES = 10
+MAX_CARD_VALUES = 4  # in a multi-row card
+MAX_OWN_FILTERS = 3  # a card's "Only rows where" tests
+MAX_LINES = 20  # a multi-row card's lines
+ROWS = "*"  # the "Number of rows" field: Count of rows
 
-# KPI / note colours: key → (name, soft classes, strong classes). Fixed Tailwind colours, not
+# Card / note colours: key → (name, soft classes, strong classes). Fixed Tailwind colours, not
 # the host's theme colours, so "Purple" is purple in every host. Soft is a see-through tint,
 # so it suits dark mode too. Class names are written out in full: a host's Tailwind build
 # keeps only names it finds in the my_insights folder (README, step 5).
@@ -114,7 +137,7 @@ TILE_COLORS = {
     ),
 }
 TONES = {"soft": "Soft", "strong": "Strong"}
-COLORED_KINDS = {"kpi", "note"}
+COLORED_KINDS = {"card", "multi_card", "note"}
 
 
 # ---------- names ----------
@@ -195,8 +218,10 @@ def add_tile(
 
 def start_height(tile: DashboardTile) -> str:
     """A new row's height for a block, e.g. a KPI → S; an old tall tile → L."""
-    if tile.kind in ("kpi", "note", "filter", "flag_counts"):
+    if tile.kind in ("card", "kpi", "note", "filter", "flag_counts"):
         return "S"
+    if tile.kind == "multi_card":
+        return "M"
     return "L" if tile.height == "tall" else "M"
 
 
@@ -431,14 +456,21 @@ class TileSource:
 def tile_source(workspace, tile: DashboardTile) -> TileSource:
     """The question a tile asks, or why it can't (its chart / query / dataset was removed).
     A dataset table asks for the dataset's rows themselves (a query with no Group by and no
-    Values), so filters, clicks and export work as for a query table."""
+    Values), so filters, clicks and export work as for a query table. A card or multi-row
+    card from a dataset asks its own small query: its values, its "Only rows where" tests
+    and (multi-row) its Group by, largest first."""
     if tile.kind not in QUERY_KINDS:
         return TileSource()
-    if tile.kind == "table" and tile.source == "dataset":
+    if tile.source == "dataset" and tile.kind in ("table", *NUMBER_KINDS):
         dataset = workspace.datasets.get(tile.dataset_id)
         if dataset is None:
             return TileSource(problem="This dataset was removed. Remove the block, or add another.")
-        return TileSource(QuerySpec(dataset_id=dataset.dataset_id), dataset, dataset.name)
+        if tile.kind == "table":
+            spec = QuerySpec(dataset_id=dataset.dataset_id)
+        else:
+            group = tile.group_by if tile.kind == "multi_card" else ""
+            spec = own_spec(dataset, tile.values, tile.filters, group, tile.line_count)
+        return TileSource(spec, dataset, dataset.name)
     if tile.kind == "chart":
         chart = workspace.charts.get(tile.chart_id)
         if chart is None:
@@ -465,8 +497,90 @@ def source_datasets(workspace, source: TileSource) -> list:
     return [workspace.datasets[i] for i in spec_dataset_ids(source.spec)]
 
 
+# ---------- picking a value: field → measure ----------
+
+
+def pick_fields(dataset) -> list:
+    """The fields (FieldInfo) a card value can use: columns and ƒ calculated fields that
+    work, including total formulas (e.g. Margin % = sum(Profit) / sum(Sales))."""
+    return [info for info in querying.field_catalog(dataset).values() if not info.error]
+
+
+def measure_choices(info) -> list[tuple[str, str, str]]:
+    """(key, label, tooltip) of the measures that fit a field. None = "Number of rows".
+    "% of Total" is left out: one grand total is always 100%."""
+    if info is None:
+        return [("rows", "Count", "Every row, blank or not")]
+    if info.is_total:
+        return [("formula", "Value", "The formula's own total, e.g. sum(Profit) / sum(Sales)")]
+    return [
+        choice for choice in querying.aggregations_for(info) if not measures.is_window(choice[0])
+    ]
+
+
+def default_label(value: CardValue, catalog: dict) -> str:
+    """The value's own name, or e.g. "Sum of Amount", "Distinct Count of Branch"."""
+    if value.label:
+        return value.label
+    if value.agg == "rows":
+        return "Count of rows"
+    if value.agg == "formula":
+        return value.column
+    measure = measures.MEASURES.get(value.agg)
+    info = catalog.get(value.column)
+    if measure is None:
+        return f"Value of {value.column}"
+    return f"{measure.label_for(info.kind_class if info else '')} of {value.column}"
+
+
+def value_problem(value: CardValue, catalog: dict, dataset_name: str) -> str:
+    """Why a value can't be worked out on this dataset ("" when it can)."""
+    if value.column == ROWS:
+        return "" if value.agg == "rows" else "Count is the only measure for Number of rows."
+    info = catalog.get(value.column)
+    if info is None:
+        return f"No field “{value.column}” in {dataset_name}."
+    if info.error:
+        return f"Calculated field “{value.column}”: {info.error}"
+    if all(key != value.agg for key, _, _ in measure_choices(info)):
+        measure = measures.MEASURES.get(value.agg)
+        words = querying.KIND_WORDS.get(info.kind, info.kind)
+        name = measure.label_for(info.kind_class) if measure else value.agg
+        return f"{name} doesn't work on {value.column} ({words})."
+    return ""
+
+
+def value_item(value: CardValue, key: str, catalog: dict) -> ValueItem:
+    return ValueItem(
+        key, value.column, value.agg, default_label(value, catalog), value.number_format
+    )
+
+
+def own_spec(dataset, values, filters, group_by: str = "", line_count: int = 0) -> QuerySpec:
+    """A card's own question: its values (keys c0, c1…) over the rows passing its tests.
+    With a group: one row per group (a date: per month), largest first value first."""
+    catalog = querying.field_catalog(dataset)
+    spec = QuerySpec(
+        dataset_id=dataset.dataset_id,
+        values=[value_item(value, f"c{index}", catalog) for index, value in enumerate(values)],
+        filters=[
+            FilterItem(f"own{index}", item.column, "", item.op, list(item.values))
+            for index, item in enumerate(filters)
+            if filter_ready(item)
+        ],
+    )
+    if group_by:
+        info = catalog.get(group_by)
+        part = "month" if info is not None and info.kind_class == "date" else ""
+        spec.groups = [GroupItem("g", group_by, part)]
+        if spec.values:
+            spec.sorts = [SortItem("s", "c0", True)]
+        spec.top_n = max(1, min(line_count or 10, MAX_LINES)) + 1  # +1: are there more?
+    return spec
+
+
 def value_choices(workspace, query) -> list[tuple[str, str]]:
-    """(value key, label) of a saved query's numbers, for KPIs and note values. An SQL
+    """(value key, label) of a saved query's numbers, for a card from a saved query. An SQL
     query's numbers are its number columns, keyed by column name (call under the lock)."""
     if is_sql(query.spec):
         plan = sql_query.plan_sql(workspace, query.spec)
@@ -482,25 +596,30 @@ def value_choices(workspace, query) -> list[tuple[str, str]]:
     ]
 
 
-def has_value(workspace, query, value_key: str, memo: dict | None = None) -> bool:
-    """`memo`: {query id: choices}, so checking many note values plans each query once."""
-    memo = {} if memo is None else memo
-    if query.query_id not in memo:
-        memo[query.query_id] = value_choices(workspace, query)
-    return any(key == value_key for key, _ in memo[query.query_id])
+def has_value(workspace, query, value_key: str) -> bool:
+    return any(key == value_key for key, _ in value_choices(workspace, query))
 
 
-def value_tile(tile: DashboardTile, value: NoteValue) -> DashboardTile:
-    """A note's live value, asked like a KPI tile. It keeps the note's id, so the note is
-    never "its own" clicked chart."""
-    return DashboardTile(tile.tile_id, "kpi", query_id=value.query_id, value_key=value.value_key)
+def note_part(tile: DashboardTile, value: CardValue | None) -> DashboardTile:
+    """A note's live value, asked like a card from the note's dataset. It keeps the note's
+    id, so the note is never "its own" clicked chart. None: the bare dataset (no value)."""
+    return DashboardTile(
+        tile.tile_id,
+        "card",
+        source="dataset",
+        dataset_id=tile.dataset_id,
+        values=[value] if value is not None else [],
+        filters=value.filters if value is not None else [],
+    )
 
 
 def query_tiles(tile: DashboardTile) -> list[DashboardTile]:
-    """The tiles whose questions this tile shows: itself, or a note's live values (none for a
-    filter or flag block)."""
+    """The tiles whose questions this tile shows: itself, or a note's live values (or its
+    bare dataset), none for a filter, flag or old block."""
     if tile.kind == "note":
-        return [value_tile(tile, value) for value in tile.values]
+        if tile.dataset_id is None:
+            return []
+        return [note_part(tile, value) for value in tile.values] or [note_part(tile, None)]
     return [tile] if tile.kind in QUERY_KINDS else []
 
 
@@ -715,8 +834,12 @@ class TileView:
     option: dict | None = None  # chart
     click: dict | None = None  # chart
     result: object = None  # table: a QueryResult
-    kpi_label: str = ""
-    kpi_value: str = ""
+    card_label: str = ""  # card: e.g. Sum of Amount
+    card_value: str = ""  # card: as shown, e.g. ₹ 1.2 Cr
+    card_full: str = ""  # card: the full number, e.g. ₹ 1,20,34,500 (on hover)
+    headings: list[str] = field(default_factory=list)  # multi-row card: its values' names
+    lines: list[dict] = field(default_factory=list)  # multi-row card: see _multi_card
+    stacked: bool = False  # multi-row card with no group: its numbers side by side
     note_html: str = ""  # note: the formatted text with its live values
 
 
@@ -779,6 +902,9 @@ def tile_query(workspace, dashboard, tile, fields, clicks, view: TileView):
 def build_tile(workspace, dashboard, tile, fields, clicks, today=None) -> TileView:
     """Everything one tile shows, with the dashboard's filters and the page's clicks."""
     view = TileView(tile)
+    if tile.kind in OLD_KINDS:
+        view.problem = OLD_BLOCK
+        return view
     if tile.kind not in QUERY_KINDS and tile.kind != "note":
         return view  # a filter or flag block: drawn by the page (dashboard_views)
     if tile.kind == "note":
@@ -790,8 +916,11 @@ def build_tile(workspace, dashboard, tile, fields, clicks, today=None) -> TileVi
         return view
     spec, dataset, catalog = found
 
-    if tile.kind == "kpi":
-        _kpi(workspace, tile, spec, dataset, catalog, view, today)
+    if tile.kind == "card":
+        _card(workspace, tile, spec, dataset, catalog, view, today)
+        return view
+    if tile.kind == "multi_card":
+        _multi_card(workspace, tile, spec, dataset, catalog, view, today)
         return view
     plan = sql_query.plan_any(workspace, spec, dataset, today=today, catalog=catalog)
     if not plan.ok:
@@ -826,10 +955,10 @@ def build_tile(workspace, dashboard, tile, fields, clicks, today=None) -> TileVi
     return view
 
 
-def kpi_spec(spec: QuerySpec, value_key: str) -> QuerySpec | None:
-    """The question a KPI asks: one value's grand total over the rows passing the row filters
-    (Group by, Across, sorts, Top N and total filters are left out). An SQL query is
-    asked as it is: the KPI reads its first row."""
+def card_spec(spec: QuerySpec, value_key: str) -> QuerySpec | None:
+    """The question a card from a saved query asks: one value's grand total over the rows
+    passing the row filters (Group by, Across, sorts, Top N and total filters are left
+    out). An SQL query is asked as it is: the card reads its first row."""
     if is_sql(spec):
         return copy.deepcopy(spec)
     item = next((value for value in spec.values if value.key == value_key), None)
@@ -842,55 +971,172 @@ def kpi_spec(spec: QuerySpec, value_key: str) -> QuerySpec | None:
     )
 
 
-def _kpi(workspace, tile, spec, dataset, catalog, view: TileView, today) -> None:
+def short_number(value, column) -> str:
+    """A number the Indian short way: 1,20,34,500 → 1.2 Cr, 45,30,000 → 45.3 L, with ₹ when
+    the value's format has it. Smaller numbers, %, dates and text are shown in full."""
+    full = querying.format_value(value, column)
+    is_number = isinstance(value, int | float | Decimal) and not isinstance(value, bool)
+    if not is_number or column.date_part or column.number_format.startswith("p"):
+        return full
+    if column.kind not in ("integer", "number"):
+        return full
+    size = abs(float(value))
+    if 100_000 <= size and round(size / 100_000, 1) >= 100:  # 99,99,999 → 1 Cr, not 100 L
+        size = 10_000_000
+    for step, word in ((10_000_000, "Cr"), (100_000, "L")):
+        if size >= step:
+            amount = float(value) / step
+            text = querying.indian_number(amount, 1 if abs(amount) < 100 else 0)
+            text = text.removesuffix(".0")
+            return f"₹ {text} {word}" if column.number_format.startswith("r") else f"{text} {word}"
+    return full
+
+
+def _run(workspace, question, dataset, catalog, view: TileView, today, top_n=None):
+    """(plan, result) of a question, or None with view.problem set."""
+    plan = sql_query.plan_any(workspace, question, dataset, today=today, catalog=catalog)
+    if not plan.ok:
+        view.problem = " ".join(plan.problems) or "The block has nothing to show yet."
+        return None
+    try:
+        result = querying.run_query(workspace.connection, plan, top_n)
+    except QueryFailed as error:
+        view.problem = str(error)
+        return None
+    view.notes = [note for note in plan.notes + result.notes if note != querying.RECORDS_NOTE]
+    return plan, result
+
+
+def _card(workspace, tile, spec, dataset, catalog, view: TileView, today) -> None:
+    """One number: the card's own value (from a dataset) or a saved query's value."""
+    question, column = spec, None
+    if tile.source == "query" and not is_sql(spec):
+        question = card_spec(spec, tile.value_key)
+        if question is None:
+            view.problem = f"The value this card showed is no longer in the query “{view.name}”."
+            return
+    if tile.source == "dataset" and not spec.values:
+        view.problem = "This card has no value. Remove it and add it again."
+        return
+    ran = _run(workspace, question, dataset, catalog, view, today)
+    if ran is None:
+        return
+    plan, result = ran
     if is_sql(spec):
-        _sql_kpi(workspace, tile, spec, view, today)
-        return
-    question = kpi_spec(spec, tile.value_key)
-    if question is None:
-        view.problem = f"The value this KPI showed is no longer in the query “{view.name}”."
-        return
-    plan = querying.plan_query(question, dataset, today=today, catalog=catalog)
-    if not plan.ok:
-        view.problem = " ".join(plan.problems) or "The query has nothing to show yet."
-        return
-    try:
-        result = querying.run_query(workspace.connection, plan)
-    except QueryFailed as error:
-        view.problem = str(error)
-        return
-    column = plan.columns[0]
+        column = dict(sql_query.value_columns(plan)).get(tile.value_key)
+        if column is None:
+            view.problem = f"The number this card showed is no longer in the query “{view.name}”."
+            logger.info("SQL card %s: value %s gone", tile.tile_id, tile.value_key)
+            return
+        if len(result.rows) > 1:
+            view.notes.append(
+                f"The query gives {len(result.rows):,} rows: the card uses the first row only."
+            )
+    else:
+        column = next(c for c in plan.columns if c.is_value)
     value = result.rows[0][column.key] if result.rows else None
-    view.kpi_label = tile.title or column.label
-    view.kpi_value = querying.format_value(value, column) or "—"
-    view.notes = plan.notes
+    view.card_label = tile.title or column.label
+    view.card_full = querying.format_value(value, column) or "—"
+    view.card_value = view.card_full if tile.full_number else short_number(value, column) or "—"
 
 
-def _sql_kpi(workspace, tile, spec, view: TileView, today) -> None:
-    """An SQL query's KPI: the chosen number column of its first row."""
-    plan = sql_query.plan_sql(workspace, spec, today=today)
-    if not plan.ok:
-        view.problem = " ".join(plan.problems)
-        logger.info("SQL KPI tile %s not shown: %s", tile.tile_id, view.problem)
+def _cells(row, numbers) -> list[dict]:
+    return [
+        {
+            "label": column.label,
+            "text": short_number(row.get(column.key), column) or "—",
+            "full": querying.format_value(row.get(column.key), column) or "—",
+        }
+        for column in numbers
+    ]
+
+
+def _first_number(row, column) -> float:
+    """Sort key: largest first, blanks and text last."""
+    value = row.get(column.key)
+    if isinstance(value, int | float | Decimal) and not isinstance(value, bool):
+        return -float(value)
+    return float("inf")
+
+
+def _multi_card(workspace, tile, spec, dataset, catalog, view: TileView, today) -> None:
+    """1 to 4 values stacked, or one line per group (largest first value first, at most
+    tile.line_count lines). view.lines: [{label, cells: [{label, text, full}], click}];
+    a line's click is the filter it puts on the other blocks (None: can't filter)."""
+    if tile.source == "dataset" and not spec.values:
+        view.problem = "This card has no values. Remove it and add it again."
         return
-    column = dict(sql_query.value_columns(plan)).get(tile.value_key)
-    if column is None:
-        view.problem = f"The number this KPI showed is no longer in the query “{view.name}”."
-        logger.info("SQL KPI tile %s: value %s gone", tile.tile_id, tile.value_key)
+    lines = max(1, min(tile.line_count or 10, MAX_LINES))
+    if tile.source == "query" and not is_sql(spec) and spec.groups:
+        spec = _lines_spec(spec, lines)
+    top_n = getattr(spec, "top_n", None)
+    ran = _run(workspace, spec, dataset, catalog, view, today, top_n)
+    if ran is None:
         return
-    try:
-        result = querying.run_query(workspace.connection, plan)
-    except QueryFailed as error:
-        view.problem = str(error)
+    plan, result = ran
+    columns = result.columns or plan.columns
+    numbers = [column for column in columns if column.is_value][:MAX_CARD_VALUES]
+    labels = [column for column in columns if not column.is_value]
+    if not numbers:
+        view.problem = f"The query “{view.name}” has no numbers to show."
         return
-    value = result.rows[0][column.key] if result.rows else None
-    view.kpi_label = tile.title or column.label
-    view.kpi_value = querying.format_value(value, column) or "—"
-    view.notes = list(plan.notes)
-    if len(result.rows) > 1:
-        view.notes.append(
-            f"The query gives {len(result.rows):,} rows: the KPI uses the first row only."
+    view.headings = [column.label for column in numbers]
+    rows = result.rows
+    if is_sql(spec) and labels:  # SQL is asked as it is: its rows sorted here
+        rows = sorted(rows, key=lambda row: _first_number(row, numbers[0]))
+    if not labels:  # no group: the values stacked
+        view.stacked = True
+        view.lines = [{"label": "", "cells": _cells(rows[0] if rows else {}, numbers)}]
+        return
+    label_column = labels[0]
+    field_name, kind = _line_field(tile, spec, catalog, label_column)
+    for row in rows[:lines]:
+        raw = row.get(label_column.key)
+        shown = querying.format_value(raw, label_column)
+        click = None
+        if field_name:
+            click = {
+                "column": field_name,
+                "part": label_column.date_part,
+                "kind": kind,
+                "value": _raw_text(raw),
+                "label": f"{label_column.label} = {shown}",
+            }
+        view.lines.append(
+            {
+                "label": shown,
+                "cells": _cells(row, numbers),
+                "click": click,
+                "click_json": json.dumps(click) if click else "",
+            }
         )
+    if len(rows) > lines:
+        view.notes.append(f"Showing the top {lines} lines; there are more.")
+
+
+def _lines_spec(spec: QuerySpec, lines: int) -> QuerySpec:
+    """A saved query asked for a multi-row card's lines: largest first value first, one
+    line more than shown (to know there are more), no Across (one column per number)."""
+    question = copy.deepcopy(spec)
+    question.across = None
+    first = next((item for item in question.values if not measures.is_window(item.agg)), None)
+    first = first or (question.values[0] if question.values else None)
+    if first is not None:
+        question.sorts = [SortItem("s", first.key, True)]
+    question.top_n = lines + 1
+    return question
+
+
+def _line_field(tile, spec, catalog, label_column) -> tuple[str, str]:
+    """(field, kind class) a multi-row card's lines filter by, or ("", "") when they
+    can't (an SQL query's label column)."""
+    if is_sql(spec) or label_column.key != "g0" or not spec.groups:
+        return "", ""
+    name = spec.groups[0].column
+    info = catalog.get(name)
+    if info is None or info.error or info.is_total:
+        return "", ""
+    return name, info.kind_class
 
 
 # ---------- notes: simple formatting and live values ----------
@@ -898,32 +1144,123 @@ def _sql_kpi(workspace, tile, spec, view: TileView, today) -> None:
 
 @dataclass
 class ShownValue:
-    text: str = ""  # e.g. ₹ 1,245.50
+    text: str = ""  # e.g. ₹ 1.2 Cr
+    full: str = ""  # e.g. ₹ 1,20,34,500
     problem: str = ""
-    gone: bool = False  # its query, value or data was removed
-    name: str = ""  # the query's name
+    unknown: bool = False  # the {…} matches no value: a typo, or a measure that doesn't fit
+    name: str = ""  # the dataset's name
+
+
+def note_tokens(text: str) -> list[str]:
+    """The {labels} of a note's text, in order, each once."""
+    return list(dict.fromkeys(match.group(1).strip() for match in TOKEN.finditer(text or "")))
+
+
+def _measure_words(measure) -> list[str]:
+    """Every name a measure goes by, longest first: "Distinct Count", "Earliest", "Min"…"""
+    words = {measure.label, *measure.labels.values()}
+    return sorted(words, key=len, reverse=True)
+
+
+def parse_token(label: str, dataset) -> tuple[CardValue | None, str]:
+    """A hand-typed {Sum of Amount} → (the value, ""), or (None, why not), e.g.
+    "No field “Amout” in sales." A total formula is typed by its name: {Margin %}."""
+    catalog = querying.field_catalog(dataset)
+    by_name = {name.casefold(): name for name in catalog}
+    if label.casefold() == "count of rows":
+        return CardValue(ROWS, "rows", label), ""
+    total = by_name.get(label.casefold())
+    if total is not None and catalog[total].is_total:
+        return CardValue(total, "formula", label), ""
+    for key, measure in measures.MEASURES.items():
+        for word in _measure_words(measure):
+            start = f"{word} of ".casefold()
+            if not label.casefold().startswith(start):
+                continue
+            typed = label[len(start) :].strip()
+            name = by_name.get(typed.casefold())
+            if name is None:
+                return None, f"No field “{typed}” in {dataset.name}."
+            value = CardValue(name, key, label)
+            problem = value_problem(value, catalog, dataset.name)
+            if problem:
+                choices = measure_choices(catalog[name])
+                if catalog[name].is_total:
+                    hint = f" Write it as {{{name}}}."
+                else:
+                    hint = f" Try {choices[0][1]} of {name}." if choices else ""
+                return None, problem + hint
+            return value, ""
+    return None, (
+        "Write a value as {Measure of Field}, e.g. {Sum of Amount}, or use ＋ Insert value."
+    )
+
+
+def is_value_like(label: str, dataset) -> bool:
+    """Is a typed {…} meant as a value? "Something of Something" (typos too, so they get a
+    ⚠ with the reason), or a total formula's own name. Other braces stay text, e.g.
+    {customer_id} in a link."""
+    if " of " in f" {label.casefold()} ":
+        return True
+    if dataset is None:
+        return False
+    info = querying.field_catalog(dataset).get(label)
+    return info is not None and info.is_total
+
+
+def note_values(workspace, tile: DashboardTile) -> dict[str, CardValue | str]:
+    """{label: its value, or why there is none} for every value in a note's text: an
+    inserted value first, else the label read as {Measure of Field}. Braces that are no
+    value are left out (they stay text). After MAX_NOTE_VALUES values, the rest say why."""
+    dataset = workspace.datasets.get(tile.dataset_id) if tile.dataset_id is not None else None
+    stored = {value.label: value for value in tile.values}
+    found: dict[str, CardValue | str] = {}
+    for label in note_tokens(tile.text):
+        if label not in stored and not is_value_like(label, dataset):
+            continue
+        if len(found) >= MAX_NOTE_VALUES:
+            found[label] = f"A note shows at most {MAX_NOTE_VALUES} live values."
+        elif label in stored:
+            found[label] = stored[label]
+        elif dataset is None:
+            found[label] = (
+                "The note's dataset was removed. Pick another in ✎."
+                if tile.dataset_id is not None
+                else "Pick the note's dataset in ✎ first."
+            )
+        else:
+            value, problem = parse_token(label, dataset)
+            found[label] = value if value is not None else problem
+    return found
 
 
 def _note_values(workspace, dashboard, tile, fields, clicks, view, today) -> dict:
-    """{label: ShownValue} for a note's live values, each worked out like a KPI with the
+    """{label: ShownValue} for a note's live values, each worked out like a card with the
     dashboard's filters and the page's clicks. Their badges and notes go on the note."""
     shown = {}
-    for value in tile.values:
-        part = TileView(value_tile(tile, value))
+    dataset = workspace.datasets.get(tile.dataset_id) if tile.dataset_id is not None else None
+    for label, value in note_values(workspace, tile).items():
+        if isinstance(value, str):
+            shown[label] = ShownValue(problem=value, unknown=True)
+            logger.info("Note %s value %r unknown: %s", tile.tile_id, label, value)
+            continue
+        part = TileView(note_part(tile, value))
         found = tile_query(workspace, dashboard, part.tile, fields, clicks, part)
-        gone = found is None or kpi_spec(found[0], value.value_key) is None
         if found is not None:
-            _kpi(workspace, part.tile, *found, part, today)
-        shown[value.label] = ShownValue(part.kpi_value, part.problem, gone, part.name)
+            _card(workspace, part.tile, *found, part, today)
+        name = dataset.name if dataset is not None else ""
+        shown[label] = ShownValue(part.card_value, part.card_full, part.problem, False, name)
         if part.problem:
-            logger.info("Note %s value %r not shown: %s", tile.tile_id, value.label, part.problem)
+            logger.info("Note %s value %r not shown: %s", tile.tile_id, label, part.problem)
         view.filtered_by += [name for name in part.filtered_by if name not in view.filtered_by]
         view.skipped += [text for text in part.skipped if text not in view.skipped]
         view.notes += [text for text in part.notes if text not in view.notes]
     return shown
 
 
-TOKEN = re.compile(r"\[\[([^\[\]\n]{1,100})\]\]")  # [[Avg of Selling price]]
+TOKEN = re.compile(r"\{([^{}\n]{1,100})\}")  # {Sum of Amount}
+# an older version's live value: shown as a warning, never worked out
+OLD_TOKEN = re.compile(r"\[\[([^\[\]\n]{1,100})\]\]")
 # a line's size: the mark at its start → (name, classes). Normal has no mark.
 NOTE_SIZES = {
     "# ": ("Heading", "text-xl font-bold"),
@@ -947,34 +1284,46 @@ _BULLET = re.compile(r"^- (.*)$")
 _NUMBER = re.compile(r"^(?P<number>\d{1,4})\. (.*)$")
 
 
+OLD_VALUE = (
+    f'<span class="{WARN}" title="A live value from an older version: insert it again with '
+    '＋ Insert value">⚠ older value</span>'
+)
+
+
 def _value_html(label: str, shown: dict) -> str:
-    """A [[label]] in the note: its value, a chip (the editor's preview), or why not."""
-    if label not in shown:
-        return (
-            f'<span class="{WARN}" title="No live value has this name: insert it again '
-            f'or fix the name">⚠ unknown value [[{escape(label)}]]</span>'
-        )
+    """A {label} in the note: its value, a chip (the editor's preview), or why not."""
+    if label not in shown:  # no value, e.g. {customer_id}: the text as typed
+        return escape(f"{{{label}}}")
     value = shown[label]
     if value is None:  # the editor's preview: no numbers worked out
         return f'<span class="badge badge-sm badge-outline">{escape(label)}</span>'
+    if value.unknown:
+        return (
+            f'<span class="{WARN} cursor-help" title="{escape(value.problem)}">'
+            f"⚠ unknown value {{{escape(label)}}}</span>"
+        )
     if value.problem:
-        words = "value removed" if value.gone else "no value"
-        return f'<span class="{WARN}" title="{escape(value.problem)}">⚠ {words}</span>'
+        return f'<span class="{WARN} cursor-help" title="{escape(value.problem)}">⚠ no value</span>'
     return (
-        f'<span class="font-semibold tabular-nums" title="{escape(label)}, from the query '
-        f'“{escape(value.name)}”">{escape(value.text)}</span>'
+        f'<span class="font-semibold tabular-nums cursor-help" title="{escape(label)}: '
+        f'{escape(value.full)}, from {escape(value.name)}">{escape(value.text)}</span>'
     )
 
 
 def _inline(raw: str, shown: dict) -> str:
-    """One line: escaped, links clickable, **bold** _italic_ __underline__, [[values]]."""
+    """One line: escaped, links clickable, **bold** _italic_ __underline__, {values}."""
     kept: list[str] = []
 
     def keep(match):
         kept.append(_value_html(match.group(1).strip(), shown))
         return f"{KEPT_OPEN}{len(kept) - 1}{KEPT_CLOSE}"
 
-    html = urlize(_GLUED.sub(r"\1 ", TOKEN.sub(keep, raw)), nofollow=True, autoescape=True)
+    def keep_old(_match):
+        kept.append(OLD_VALUE)
+        return f"{KEPT_OPEN}{len(kept) - 1}{KEPT_CLOSE}"
+
+    raw = TOKEN.sub(keep, OLD_TOKEN.sub(keep_old, raw))
+    html = urlize(_GLUED.sub(r"\1 ", raw), nofollow=True, autoescape=True)
     parts = []
     for part in _LINK.split(html):  # marks never touch a link (its address may have _)
         if not part.startswith("<a "):
@@ -989,7 +1338,7 @@ def render_note(text: str, shown: dict) -> SafeString:
     styles, so a pasted <script> stays text:
 
         # Heading   ## Large   -# Small   - bullet   1. numbered
-        **bold**  _italic_  __underline__  [[Avg of Price]] → ₹ 1,245.50
+        **bold**  _italic_  __underline__  {Average of Price} → ₹ 1,245.50
 
     A plain old note (no marks) looks as before: lines kept, links clickable.
     shown: {label: ShownValue}; a None value is the editor's preview (shown as a chip)."""
@@ -1034,8 +1383,8 @@ def render_note(text: str, shown: dict) -> SafeString:
     return mark_safe("".join(blocks))  # every piece is escaped above
 
 
-def kpi_choices(workspace) -> list[tuple[str, str]]:
-    """("query id:value key", "Query name — Value") for the KPI picker."""
+def card_choices(workspace) -> list[tuple[str, str]]:
+    """("query id:value key", "Query name — Value") for a card from a saved query."""
     choices = []
     for query in workspace.queries.values():
         for key, label in value_choices(workspace, query):

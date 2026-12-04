@@ -135,7 +135,14 @@ def test_dashboard_exports_as_one_html_file(setup, client):  # noqa: F811
     item_key = query.spec.values[0].key
     add(client, board, kind="chart", chart_id=1)
     add(client, board, kind="table", query_id=query.query_id)
-    add(client, board, kind="kpi", kpi_value=f"{query.query_id}:{item_key}", title="Sales")
+    add(
+        client,
+        board,
+        kind="card",
+        card_source="query",
+        card_value=f"{query.query_id}:{item_key}",
+        card_title="Sales",
+    )
     add(client, board, kind="note", text="Read me <script>alert(1)</script>")
     page = client.get(url("dashboard", board.dashboard_id)).content.decode()
     assert url("dashboard_export", board.dashboard_id) in page and "⤓ HTML" in page

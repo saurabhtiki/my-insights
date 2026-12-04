@@ -53,7 +53,7 @@ def board(workspace):
     board = dash.create(workspace, "Monthly review")
     dash.add_tile(board, "chart", chart_id=1)
     dash.add_tile(board, "table", query_id=1)
-    dash.add_tile(board, "kpi", query_id=1, value_key="amt")
+    dash.add_tile(board, "card", query_id=1, value_key="amt")
     dash.add_tile(board, "table", query_id=3)
     dash.add_tile(board, "note", text="Before GST")
     return workspace, board
@@ -84,7 +84,7 @@ def test_names_are_unique_and_default_names_count_up(board):
 
 def test_tiles_keep_their_order_and_get_rows_by_kind(board):
     _, board = board
-    assert [tile.kind for tile in board.tiles] == ["chart", "table", "kpi", "table", "note"]
+    assert [tile.kind for tile in board.tiles] == ["chart", "table", "card", "table", "note"]
     assert [tile.tile_id for tile in board.tiles] == [1, 2, 3, 4, 5]
     # each new block gets its own row in the first tab, its height by kind
     rows = board.tabs[0].rows
@@ -102,7 +102,7 @@ def test_every_tile_draws(board):
     assert chart.click["series"]["values"]["(blank)"] is None
     assert branches(draw(workspace, board, 1)) == ["DEL", "MUM", "mum", None]
     kpi = draw(workspace, board, 2)
-    assert (kpi.kpi_label, kpi.kpi_value) == ("Sum of Amount", "₹ 450")
+    assert (kpi.card_label, kpi.card_value) == ("Sum of Amount", "₹ 450")
     assert draw(workspace, board, 4).problem == ""
 
 
@@ -124,17 +124,17 @@ def test_kpi_is_the_grand_total_whatever_the_group_by(board):
     board.tiles[2].value_key = "avg"
     board.tiles[2].title = "Average sale"
     kpi = draw(workspace, board, 2)
-    assert (kpi.kpi_label, kpi.kpi_value) == ("Average sale", "90.00")
+    assert (kpi.card_label, kpi.card_value) == ("Average sale", "90.00")
     workspace.queries[1].spec.top_n = 1  # Top N and total filters don't cut a KPI
     workspace.queries[1].spec.filters.append(FilterItem("t", "", "amt", "gt", ["1000"]))
-    assert draw(workspace, board, 2).kpi_value == "90.00"
+    assert draw(workspace, board, 2).card_value == "90.00"
     board.tiles[2].value_key = "gone"
     assert "no longer in the query “By branch”" in draw(workspace, board, 2).problem
 
 
-def test_kpi_choices_list_every_value_of_every_query(board):
+def test_card_choices_list_every_value_of_every_query(board):
     workspace, _ = board
-    choices = dict(dash.kpi_choices(workspace))
+    choices = dict(dash.card_choices(workspace))
     assert choices["1:amt"] == "By branch — Sum of Amount"
     assert choices["1:avg"] == "By branch — Average of Amount"
 
@@ -153,7 +153,7 @@ def test_a_global_filter_applies_to_tiles_with_that_field(board):
     workspace, board = board
     board.filters = [FilterItem("f1", "Branch", "", "in", ["MUM"])]
     assert branches(draw(workspace, board, 1)) == ["MUM", "mum"]  # case does not matter
-    assert draw(workspace, board, 2).kpi_value == "₹ 370"
+    assert draw(workspace, board, 2).card_value == "₹ 370"
     chart = draw(workspace, board, 0)
     assert [s["_series"] for s in chart.option["series"]] == ["MUM", "mum"]
     names = draw(workspace, board, 3)  # the Items data has no Branch
@@ -185,7 +185,7 @@ def test_a_filter_still_waiting_for_values_does_nothing(board):
 def test_date_filter_this_fy(board):
     workspace, board = board
     board.filters = [FilterItem("f1", "Date", "", "this_fy")]  # FY 2026-27 on 15-06-2026
-    assert draw(workspace, board, 2).kpi_value == "₹ 420"  # the March sale is left out
+    assert draw(workspace, board, 2).card_value == "₹ 420"  # the March sale is left out
 
 
 # ---------- click filters ----------
@@ -247,7 +247,7 @@ def test_a_click_filters_the_other_tiles_but_not_its_own(board):
         dash.Click(1, "Branch", "", "text", "MUM", "Branch = MUM"),
     ]
     assert branches(draw(workspace, board, 1, clicks)) == ["MUM"]
-    assert draw(workspace, board, 2, clicks).kpi_value == "₹ 100"
+    assert draw(workspace, board, 2, clicks).card_value == "₹ 100"
     own = draw(workspace, board, 0, clicks)
     assert len(own.option["xAxis"]["data"]) == 4  # every month still drawn
     assert draw(workspace, board, 3, clicks).skipped == [
@@ -263,8 +263,8 @@ def test_clicks_from_two_charts_add_up_with_the_global_filters(board):
         dash.Click(9, "Branch", "", "text", "MUM"),
         dash.Click(8, "Amount", "", "number", "200"),
     ]
-    assert draw(workspace, board, 2, clicks).kpi_value == "₹ 200"
+    assert draw(workspace, board, 2, clicks).card_value == "₹ 200"
     blank = [dash.Click(9, "Branch", "", "text", None)]
-    assert draw(workspace, board, 2, blank).kpi_value == "—"  # the blank-branch sale is in March
+    assert draw(workspace, board, 2, blank).card_value == "—"  # the blank-branch sale is in March
     board.filters = []
-    assert draw(workspace, board, 2, blank).kpi_value == "₹ 30"
+    assert draw(workspace, board, 2, blank).card_value == "₹ 30"

@@ -20,7 +20,7 @@ def shown(row: dict, key: str) -> str:
 
 @register.filter
 def tile_color(tile) -> str:
-    """A KPI / note card's colour classes, e.g. "bg-success/10 border-success/40"."""
+    """A card / note's colour classes, e.g. "bg-success/10 border-success/40"."""
     return tile_color_class(tile)
 
 

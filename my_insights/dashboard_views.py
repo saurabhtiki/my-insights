@@ -6,13 +6,14 @@ in the page (Alpine store) and go along with every block request; common filters
 blocks are saved on the dashboard.
 """
 
+import dataclasses
 import json
 import logging
 import re
 import secrets
 
 from django.db.models import Count, Q
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, QueryDict
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.html import format_html
@@ -21,6 +22,7 @@ from django_datatable import CHOICE, NUMBER, Column, RowsTable, table_response
 
 from . import conf, querying
 from . import dashboard as dash
+from . import value_picker as picker
 from .query_views import _number, _take_notice, table_columns, table_rows
 from .views import (
     DASHBOARD_NOTICE_KEY,
@@ -29,7 +31,7 @@ from .views import (
     page_context,
     removed_response,
 )
-from .workspace import FilterItem, NoteValue, current_workspace
+from .workspace import FilterItem, current_workspace
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +81,9 @@ def _block_item(workspace, tile, edit: bool, names_by_dataset: dict) -> dict:
                 names = [info.name for info in dash.usable_fields(dataset)]
                 names_by_dataset[dataset.dataset_id] = names
             fields += [n for n in names_by_dataset[dataset.dataset_id] if n not in fields]
-    kind_icon, kind_label, _ = dash.TILE_KINDS[tile.kind]
+    kind_icon, kind_label, _ = dash.TILE_KINDS.get(tile.kind) or dash.OLD_KINDS.get(
+        tile.kind, ("?", tile.kind, "")
+    )
     item = {
         "tile": tile,
         "icon": kind_icon,
@@ -88,25 +92,13 @@ def _block_item(workspace, tile, edit: bool, names_by_dataset: dict) -> dict:
         "prefix": f"t{tile.tile_id}_",  # its form fields, e.g. t3_color
     }
     if edit and tile.kind == "note":
-        item["values_json"] = json.dumps(
-            [
-                {"ref": f"{value.query_id}:{value.value_key}", "label": value.label}
-                for value in tile.values
-            ]
-        )
+        item["values_json"] = json.dumps([dataclasses.asdict(value) for value in tile.values])
     return item
 
 
-def _grid_context(
-    workspace, dashboard, edit: bool, tab, choices: list | None = None, problem: str = ""
-) -> dict:
-    """The open tab's rows and blocks. choices: dash.kpi_choices, when the caller has them
-    already (worked out here only in Edit mode with a Note block: notes insert values)."""
+def _grid_context(workspace, dashboard, edit: bool, tab, problem: str = "") -> dict:
+    """The open tab's rows and blocks."""
     by_id = {tile.tile_id: tile for tile in dashboard.tiles}
-    in_tab = [by_id[i] for i in dash.tab_tile_ids(tab) if i in by_id]
-    if choices is None:
-        has_note = any(tile.kind == "note" for tile in in_tab)
-        choices = dash.kpi_choices(workspace) if edit and has_note else []
     names_by_dataset: dict[int, list[str]] = {}  # each dataset's field names, worked out once
     rows = []
     for row in tab.rows:
@@ -145,10 +137,9 @@ def _grid_context(
             (key, name, strong.split()[0]) for key, (name, _, strong) in dash.TILE_COLORS.items()
         ],
         "tones": list(dash.TONES.items()),
-        "value_choices": [
-            {"ref": ref, "text": text, "label": text.rpartition(" — ")[2]} for ref, text in choices
-        ],
+        "note_datasets": sorted(workspace.datasets.values(), key=lambda d: d.name.casefold()),
         "max_note_values": dash.MAX_NOTE_VALUES,
+        "max_lines": dash.MAX_LINES,
         "exceptions_on": conf.get("ALLOW_EXCEPTIONS"),
     }
 
@@ -175,10 +166,11 @@ def _filter_row(item: FilterItem, fields: dict) -> dict:
     return row
 
 
-def _filter_context(workspace, dashboard, problem: str = "") -> dict:
+def _filter_context(workspace, dashboard, problem: str = "", edit: bool = False) -> dict:
     fields = dash.dashboard_fields(workspace, dashboard)
     return {
         "dashboard": dashboard,
+        "edit": edit,  # only Edit mode adds or removes filters
         "filter_rows": [_filter_row(item, fields) for item in dashboard.filters],
         "filter_fields": list(fields.values()),
         "filter_problem": problem,
@@ -188,15 +180,15 @@ def _filter_context(workspace, dashboard, problem: str = "") -> dict:
 def _page(request, workspace, dashboard, edit: bool, tab=None, **extra):
     dash.fix_layout(dashboard)
     tab = tab or _open_tab(dashboard, request.GET.get("tab"))
-    choices = dash.kpi_choices(workspace) if edit else []
+    extra |= _add_dialog_context(workspace) if edit else {}
     context = page_context(
         request,
         workspace,
         False,
         step="dashboards",
         **(
-            _grid_context(workspace, dashboard, edit, tab, choices)
-            | _filter_context(workspace, dashboard)
+            _grid_context(workspace, dashboard, edit, tab)
+            | _filter_context(workspace, dashboard, edit=edit)
         ),
         tile_kinds=[
             (key, *values)
@@ -206,13 +198,24 @@ def _page(request, workspace, dashboard, edit: bool, tab=None, **extra):
         charts=sorted(workspace.charts.values(), key=lambda chart: chart.name.casefold()),
         queries=sorted(workspace.queries.values(), key=lambda query: query.name.casefold()),
         table_datasets=sorted(workspace.datasets.values(), key=lambda d: d.name.casefold()),
-        kpi_choices=choices,
-        new_note={"tile_id": 0, "text": "", "values_json": "[]"},  # the Add block box's editor
+        new_note={"tile_id": 0, "text": "", "dataset_id": None, "values_json": "[]"},
         problem_notice=_take_notice(workspace),
         has_blocks=bool(dashboard.tiles),
         **extra,
     )
     return render(request, "my_insights/dashboard.html", context)
+
+
+def _add_dialog_context(workspace) -> dict:
+    """The Add block box: the card and multi-row card pickers, and saved queries' values."""
+    empty = QueryDict()
+    card = picker.read_picker(workspace, empty, "c_", "card")
+    multi = picker.read_picker(workspace, empty, "m_", "multi")
+    return {
+        "card_choices": dash.card_choices(workspace),
+        "card_picker": picker.picker_html(workspace, card, "c_", "card"),
+        "multi_picker": picker.picker_html(workspace, multi, "m_", "multi"),
+    }
 
 
 def _dashboard_or_gone(request, dashboard_id: int):
@@ -441,7 +444,7 @@ def _flag_block(request, workspace, dashboard, tile):
         view.problem = "Exceptions & Flags is switched off on this server."
     elif not dash.dataset_names(workspace, dashboard):
         view.problem = (
-            "Add a chart, table or KPI first: flags show for the data this dashboard uses."
+            "Add a chart, table or card first: flags show for the data this dashboard uses."
         )
     if view.problem:
         logger.info("Flag block %s/%s: %s", dashboard.dashboard_id, tile.tile_id, view.problem)
@@ -559,7 +562,7 @@ def _add_from_form(workspace, dashboard, data, tab) -> str:
         return dash.FULL_ROW.replace("Drop it in", "Add it to")
     place = {"row_id": row.row_id if row else None, "tab_id": tab.tab_id}
     kind = data.get("kind", "")
-    color = data.get("t0_color", "")  # KPI / Note: the card colour picked in the box
+    color = data.get("t0_color", "")  # card / note: the colour picked in the box
     look = {
         "color": color if color in dash.TILE_COLORS else "",
         "tone": data.get("t0_tone") if data.get("t0_tone") in dash.TONES else "soft",
@@ -579,32 +582,34 @@ def _add_from_form(workspace, dashboard, data, tab) -> str:
         if query_id not in workspace.queries:
             return "Pick a saved query."
         dash.add_tile(dashboard, "table", query_id=query_id, **place)
-    elif kind == "kpi":
-        query_part, _, value_key = data.get("kpi_value", "").partition(":")
-        query = workspace.queries.get(_number(query_part))
-        if query is None or not dash.has_value(workspace, query, value_key):
-            return "Pick a value for the KPI, e.g. Total sales — Sum of Amount."
-        dash.add_tile(
-            dashboard,
-            "kpi",
-            query_id=query.query_id,
-            value_key=value_key,
-            title=_clean(data.get("title", ""), querying.MAX_NAME_LENGTH),
-            subtitle=_clean(data.get("subtitle", ""), dash.SUBTITLE_LENGTH),
-            **look,
-            **place,
-        )
+    elif kind == "card":
+        problem = _add_card(workspace, dashboard, data, {**look, **place})
+        if problem:
+            return problem
+    elif kind == "multi_card":
+        problem = _add_multi_card(workspace, dashboard, data, {**look, **place})
+        if problem:
+            return problem
     elif kind == "note":
         text = (data.get("t0_text") or data.get("text") or "").strip()[: dash.NOTE_LENGTH]
         if not text:
             return "Type the note's text."
-        values = _read_note_values(workspace, data.get("t0_values", ""), 0)
-        dash.add_tile(dashboard, "note", text=text, values=values, **look, **place)
+        dataset = workspace.datasets.get(_number(data.get("t0_dataset")))
+        values = picker.read_note_values(workspace, data.get("t0_values", ""), dataset, text, 0)
+        dash.add_tile(
+            dashboard,
+            "note",
+            text=text,
+            dataset_id=dataset.dataset_id if dataset else None,
+            values=values,
+            **look,
+            **place,
+        )
     elif kind == "filter":
         column = data.get("filter_column", "")
         choice = dash.dashboard_fields(workspace, dashboard).get(column)
         if choice is None:
-            return "Pick a field to filter by. Add a chart, table or KPI first."
+            return "Pick a field to filter by. Add a chart, table or card first."
         item = FilterItem(secrets.token_hex(3), column, "", querying.DEFAULT_OP[choice.kind_class])
         dash.add_tile(dashboard, "filter", filter=item, **place)
     elif kind in dash.FLAG_KINDS and conf.get("ALLOW_EXCEPTIONS"):
@@ -615,13 +620,77 @@ def _add_from_form(workspace, dashboard, data, tab) -> str:
     return ""
 
 
+def _add_card(workspace, dashboard, data, settings: dict) -> str:
+    """A card: field → measure of a dataset, or a saved query's value. "" when added."""
+    words = {
+        "title": _clean(data.get("card_title", ""), querying.MAX_NAME_LENGTH),
+        "subtitle": _clean(data.get("card_subtitle", ""), dash.SUBTITLE_LENGTH),
+        "full_number": data.get("card_full") == "1",
+    }
+    if data.get("card_source") == "query":
+        query_part, _, value_key = data.get("card_value", "").partition(":")
+        query = workspace.queries.get(_number(query_part))
+        if query is None or not dash.has_value(workspace, query, value_key):
+            return "Pick a value for the card, e.g. Total sales — Sum of Amount."
+        dash.add_tile(
+            dashboard, "card", query_id=query.query_id, value_key=value_key, **words, **settings
+        )
+        return ""
+    picked = picker.read_picker(workspace, data, "c_", "card")
+    problem = picker.picked_problem(picked)
+    if problem:
+        return problem
+    dash.add_tile(
+        dashboard,
+        "card",
+        source="dataset",
+        dataset_id=picked.dataset.dataset_id,
+        values=picked.values[:1],
+        filters=picker.ready_filters(picked),
+        **words,
+        **settings,
+    )
+    return ""
+
+
+def _add_multi_card(workspace, dashboard, data, settings: dict) -> str:
+    """A multi-row card: 1–4 values (and a group) of a dataset, or a saved query's answer."""
+    title = _clean(data.get("multi_title", ""), querying.MAX_NAME_LENGTH)
+    if data.get("multi_source") == "query":
+        query_id = _number(data.get("multi_query_id"))
+        if query_id not in workspace.queries:
+            return "Pick a saved query for the card."
+        lines = max(1, min(_number(data.get("multi_lines")) or 10, dash.MAX_LINES))
+        dash.add_tile(
+            dashboard, "multi_card", query_id=query_id, line_count=lines, title=title, **settings
+        )
+        return ""
+    picked = picker.read_picker(workspace, data, "m_", "multi")
+    problem = picker.picked_problem(picked)
+    if problem:
+        return problem
+    dash.add_tile(
+        dashboard,
+        "multi_card",
+        source="dataset",
+        dataset_id=picked.dataset.dataset_id,
+        values=picked.values[: dash.MAX_CARD_VALUES],
+        filters=picker.ready_filters(picked),
+        group_by=picked.group_by,
+        line_count=picked.line_count,
+        title=title,
+        **settings,
+    )
+    return ""
+
+
 # ---------- Edit mode: rows, blocks, texts ----------
 
 
 @require_POST
 def layout_save(request, dashboard_id: int):
     """Edit mode, one tab: block places (drag), row heights, row ↑ ↓ ✕, Add row, Move to tab,
-    and KPI / note texts. Redraws the tab."""
+    and card / note texts. Redraws the tab."""
     workspace, dashboard, response = _dashboard_or_gone(request, dashboard_id)
     if response:
         return response
@@ -663,16 +732,27 @@ def _row_action(dashboard, tab, action: str) -> str:
 
 
 def _save_texts(workspace, dashboard, data) -> None:
-    """The ✎ editors of KPI and note blocks, and their colours."""
+    """The ✎ editors of cards and notes, and their colours."""
     for tile in dashboard.tiles:
         prefix = f"t{tile.tile_id}_"
-        if tile.kind == "kpi" and prefix + "title" in data:
+        if tile.kind in dash.NUMBER_KINDS and prefix + "title" in data:
             tile.title = _clean(data[prefix + "title"], querying.MAX_NAME_LENGTH)
             tile.subtitle = _clean(data.get(prefix + "subtitle", ""), dash.SUBTITLE_LENGTH)
+            if tile.kind == "card":
+                tile.full_number = data.get(prefix + "full") == "1"
+            lines = _number(data.get(prefix + "lines"))
+            if tile.kind == "multi_card" and lines is not None:
+                tile.line_count = max(1, min(lines, dash.MAX_LINES))
         if tile.kind == "note" and (data.get(prefix + "text") or "").strip():
             tile.text = data[prefix + "text"].strip()[: dash.NOTE_LENGTH]
+            if prefix + "dataset" in data:
+                dataset = workspace.datasets.get(_number(data[prefix + "dataset"]))
+                tile.dataset_id = dataset.dataset_id if dataset else None
         if tile.kind == "note" and prefix + "values" in data:
-            tile.values = _read_note_values(workspace, data[prefix + "values"], tile.tile_id)
+            dataset = workspace.datasets.get(tile.dataset_id)
+            tile.values = picker.read_note_values(
+                workspace, data[prefix + "values"], dataset, tile.text, tile.tile_id
+            )
         if tile.kind in dash.COLORED_KINDS and prefix + "color" in data:
             color = data[prefix + "color"]
             tile.color = color if color in dash.TILE_COLORS else ""
@@ -680,49 +760,37 @@ def _save_texts(workspace, dashboard, data) -> None:
                 tile.tone = data[prefix + "tone"]
 
 
-def _read_note_values(workspace, raw: str, tile_id: int) -> list[NoteValue]:
-    """A note's live values from the editor's JSON, e.g. [{"ref": "3:avg", "label": "Avg
-    price"}]. Unknown queries / values, empty or repeated names are dropped; at most
-    MAX_NOTE_VALUES are kept (the editor stops there too)."""
-    try:
-        items = json.loads(raw or "[]")
-    except ValueError:
-        logger.warning("Note %s values were not readable: %r", tile_id, raw[:200])
-        return []
-    values: list[NoteValue] = []
-    memo: dict = {}  # each query's number choices, worked out once
-    for item in items if isinstance(items, list) else []:
-        if not isinstance(item, dict):
-            continue
-        query_part, _, value_key = str(item.get("ref", "")).partition(":")
-        query = workspace.queries.get(_number(query_part))
-        label = _clean(str(item.get("label", "")), querying.MAX_NAME_LENGTH).replace("[", "")
-        label = label.replace("]", "").strip()
-        if query is None or not dash.has_value(workspace, query, value_key, memo):
-            continue
-        if not label or any(value.label == label for value in values):
-            continue
-        values.append(NoteValue(query.query_id, value_key, label))
-    if len(values) > dash.MAX_NOTE_VALUES:
-        logger.warning("Note %s had %s values; kept %s", tile_id, len(values), dash.MAX_NOTE_VALUES)
-    return values[: dash.MAX_NOTE_VALUES]
-
-
 @require_POST
 def note_preview(request, dashboard_id: int, tile_id: int):
-    """Edit mode: the note being typed, formatted, with its live values as name chips."""
-    _, _, response = _dashboard_or_gone(request, dashboard_id)
+    """Edit mode: the note being typed, formatted, with its live values as name chips. A
+    typed {Measure of Field} that doesn't fit the note's dataset shows ⚠ and why."""
+    workspace, _, response = _dashboard_or_gone(request, dashboard_id)
     if response:
         return response
     prefix = f"t{tile_id}_"
     text = (request.POST.get(prefix + "text") or "")[: dash.NOTE_LENGTH]
     try:
         items = json.loads(request.POST.get(prefix + "values") or "[]")
-        labels = [str(item.get("label", "")) for item in items if isinstance(item, dict)]
+        labels = {str(item.get("label", "")) for item in items if isinstance(item, dict)}
     except (ValueError, AttributeError, TypeError):
         logger.info("Note %s/%s preview: values not readable", dashboard_id, tile_id)
-        labels = []
-    html = dash.render_note(text, dict.fromkeys(labels))
+        labels = set()
+    shown: dict = {}
+    with workspace.lock:
+        dataset = workspace.datasets.get(_number(request.POST.get(prefix + "dataset")))
+        for label in dash.note_tokens(text):
+            problem = ""
+            if label not in labels:
+                if not dash.is_value_like(label, dataset):
+                    continue  # e.g. {customer_id}: stays text
+                if dataset is None:
+                    problem = "Pick the note's dataset first."
+                else:
+                    problem = dash.parse_token(label, dataset)[1]
+            if problem:
+                logger.info("Note %s/%s preview, %r: %s", dashboard_id, tile_id, label, problem)
+            shown[label] = dash.ShownValue(problem=problem, unknown=True) if problem else None
+    html = dash.render_note(text, shown)
     return HttpResponse(html or '<span class="text-base-content/50">Nothing typed yet.</span>')
 
 
@@ -828,7 +896,8 @@ def _signature(filters) -> dict[str, list]:
 @require_POST
 def filters_save(request, dashboard_id: int):
     """A change in the common filter bar. Saves the filters and tells the page which fields
-    changed, so only the blocks using them reload."""
+    changed, so only the blocks using them reload. Outside Edit mode only the values change:
+    no filter is added or removed."""
     workspace, dashboard, response = _dashboard_or_gone(request, dashboard_id)
     if response:
         return response
@@ -838,6 +907,13 @@ def filters_save(request, dashboard_id: int):
         filters = _read_filters(request.POST, fields)
         kind, _, target = request.POST.get("action", "").partition(":")
         problem = ""
+        edit = request.POST.get("edit") == "1"
+        if not edit:  # the dashboard itself: the same filters, only their values change
+            sent = {item.key: item for item in filters}
+            filters = [sent.get(item.key, item) for item in dashboard.filters]
+            if kind in ("add_filter", "remove", "clear_all"):
+                problem = "Click ✎ Edit to add or remove filters."
+                kind = ""
         if kind == "add_filter":
             choice = fields.get(target)
             if choice is None:
@@ -860,7 +936,7 @@ def filters_save(request, dashboard_id: int):
         dashboard.filters = filters
         after = _signature(filters)
         changed = sorted(c for c in before.keys() | after.keys() if before.get(c) != after.get(c))
-        context = _filter_context(workspace, dashboard, problem)
+        context = _filter_context(workspace, dashboard, problem, edit)
     response = render(request, "my_insights/partials/dashboard_filters.html", context)
     if changed:
         response["HX-Trigger"] = json.dumps({"insights-filters-changed": {"columns": changed}})

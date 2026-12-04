@@ -62,14 +62,21 @@ def test_add_every_kind_of_tile_and_draw_them(setup, client):
     item_key = query.spec.values[0].key
     add(client, board, kind="chart", chart_id=1)
     add(client, board, kind="table", query_id=query.query_id)
-    add(client, board, kind="kpi", kpi_value=f"{query.query_id}:{item_key}", title="Sales")
+    add(
+        client,
+        board,
+        kind="card",
+        card_source="query",
+        card_value=f"{query.query_id}:{item_key}",
+        card_title="Sales",
+    )
     add(
         client,
         board,
         kind="note",
         text="Before GST <script>alert(1)</script>\nsee https://example.com",
     )
-    assert [t.kind for t in board.tiles] == ["chart", "table", "kpi", "note"]
+    assert [t.kind for t in board.tiles] == ["chart", "table", "card", "note"]
 
     page = client.get(url("dashboard", board.dashboard_id)).content.decode()
     assert page.count("<article data-tile=") == 4 and "insightChart" in page
@@ -110,7 +117,13 @@ def test_table_tile_sorts_and_pages_inside_itself(setup, client):
 def test_edit_mode_saves_places_heights_and_texts(setup, client):
     _, query, board = setup
     add(client, board, kind="chart", chart_id=1)
-    add(client, board, kind="kpi", kpi_value=f"{query.query_id}:{query.spec.values[0].key}")
+    add(
+        client,
+        board,
+        kind="card",
+        card_source="query",
+        card_value=f"{query.query_id}:{query.spec.values[0].key}",
+    )
     add(client, board, kind="note", text="first")
     first, second, third = board.tabs[0].rows  # one row per new block
     response = client.post(
@@ -137,7 +150,7 @@ def test_edit_mode_saves_places_heights_and_texts(setup, client):
     page = client.get(url("dashboard", board.dashboard_id) + "?edit=1").content.decode()
     assert page.count("data-tile-editor x-show") == 2 and page.count('x-data="tileEditor()"') == 2
     # only those tiles hide their body while editing (a chart has no "editing" to read)
-    assert page.count('x-show="!editing" class="card-body') == 2
+    assert page.count('x-show="!editing"\n             class="card-body') == 2
     # only the height menus save on "change" (Sortable fires its own "change" mid-drag)
     assert "change[target.matches('[data-row-height]')]" in page
     assert page.count("<select data-row-height") == 3  # one per row, the empty one too
@@ -151,10 +164,10 @@ def test_edit_mode_saves_places_heights_and_texts(setup, client):
 def test_global_filters_save_and_name_the_fields_that_changed(setup, client):
     _, query, board = setup
     add(client, board, kind="table", query_id=query.query_id)
-    page = client.get(url("dashboard", board.dashboard_id)).content.decode()
+    page = client.get(url("dashboard", board.dashboard_id) + "?edit=1").content.decode()
     assert "+ Add filter" in page
     filters = url("dashboard_filters", board.dashboard_id)
-    response = client.post(filters, {"action": "add_filter:Branch"}, headers=HTMX)
+    response = client.post(filters, {"action": "add_filter:Branch", "edit": "1"}, headers=HTMX)
     assert "HX-Trigger" not in response  # nothing ticked yet: no tile changes
     key = board.filters[0].key
     assert "waiting" in response.content.decode()
@@ -179,7 +192,7 @@ def test_global_filters_save_and_name_the_fields_that_changed(setup, client):
 
     response = client.post(filters, {"filters": key, f"{key}_column": "Branch",
                                      f"{key}_op": "in", f"{key}_values": "MUM",
-                                     "action": f"remove:{key}"}, headers=HTMX)  # fmt: skip
+                                     "action": f"remove:{key}", "edit": "1"}, headers=HTMX)  # fmt: skip
     assert not board.filters and "HX-Trigger" not in response  # it was empty: no tile changes
 
 
@@ -245,3 +258,65 @@ def test_rename_a_dashboard(setup, client):
     assert "Another dashboard is already called" in page.content.decode()
     client.post(url("dashboard_rename", board.dashboard_id), {"name": "Branch view"})
     assert board.name == "Branch view"
+
+
+def test_only_edit_mode_adds_or_removes_common_filters(setup, client):
+    """The dashboard itself: filter values change, but no filter is added or removed."""
+    _, query, board = setup
+    add(client, board, kind="table", query_id=query.query_id)
+    view = client.get(url("dashboard", board.dashboard_id)).content.decode()
+    assert 'id="dashboard-filters"' not in view  # no filters: no bar at all
+    filters = url("dashboard_filters", board.dashboard_id)
+    response = client.post(filters, {"action": "add_filter:Branch"}, headers=HTMX)
+    assert not board.filters and "✎ Edit" in response.content.decode()
+    client.post(filters, {"action": "add_filter:Branch", "edit": "1"}, headers=HTMX)
+    key = board.filters[0].key
+
+    view = client.get(url("dashboard", board.dashboard_id)).content.decode()
+    assert 'id="dashboard-filters"' in view
+    assert "+ Add filter" not in view and 'value="clear_all"' not in view
+    assert f'value="remove:{key}"' not in view
+    edit = client.get(url("dashboard", board.dashboard_id) + "?edit=1").content.decode()
+    assert 'value="clear_all"' in edit and f'value="remove:{key}"' in edit
+
+    fields = {"filters": key, f"{key}_column": "Branch", f"{key}_op": "in"}
+    client.post(filters, {**fields, f"{key}_values": "MUM"}, headers=HTMX)
+    assert board.filters[0].values == ["MUM"]  # values still change on the dashboard
+    for action in ("clear_all", f"remove:{key}"):
+        client.post(filters, {**fields, f"{key}_values": "MUM", "action": action}, headers=HTMX)
+        assert [item.key for item in board.filters] == [key]
+    client.post(filters, {"action": "clear_all"}, headers=HTMX)  # nothing sent: kept as it was
+    assert board.filters[0].values == ["MUM"]
+
+
+def test_edit_mode_shows_the_row_height_and_colour_lives_in_the_edit_box(setup, client):
+    _, query, board = setup
+    add(client, board, kind="table", query_id=query.query_id)
+    add(client, board, kind="note", text="hello")
+    first, second = board.tabs[0].rows
+    layout = {"tab": board.tabs[0].tab_id, "place": [f"{first.row_id}:1", f"{second.row_id}:2"]}
+    client.post(url("dashboard_layout", board.dashboard_id),
+                {**layout, f"r{first.row_id}_height": "L", f"r{second.row_id}_height": "S"},
+                headers=HTMX)  # fmt: skip
+    page = client.get(url("dashboard", board.dashboard_id) + "?edit=1").content.decode()
+    # the block's body keeps its row's height in Edit mode too, so L → M is seen at once
+    assert page.count("md:h-[540px]") == 1 and page.count("md:h-[140px]") == 1
+    # the colour is picked in the ✎ box (saved with its Save), not a 🎨 menu of its own
+    assert "🎨" not in page and "data-tile-size" not in page
+    editor = page[page.index("data-tile-editor") :]
+    assert 'name="t2_color"' in editor[: editor.index("</article>")]
+    client.post(url("dashboard_layout", board.dashboard_id),
+                {**layout, f"r{first.row_id}_height": "L", f"r{second.row_id}_height": "S",
+                 "t2_text": "hello", "t2_color": "green", "t2_tone": "strong"},
+                headers=HTMX)  # fmt: skip
+    assert (board.tile(2).color, board.tile(2).tone) == ("green", "strong")
+
+
+def test_a_table_block_sends_its_own_clicks_to_its_own_address(setup, client):
+    """Sort / page / clear links inside a block go to the block's address (django-datatable
+    0.4.1 builds them from base_url), so a click never swaps in the dashboard page."""
+    _, query, board = setup
+    add(client, board, kind="table", query_id=query.query_id)
+    block = tile(client, board, 1).content.decode()
+    address = url("dashboard_tile", board.dashboard_id, 1)
+    assert f'hx-get="{address}?' in block and 'hx-get="?' not in block

@@ -1,176 +1,155 @@
-# Plan: Phase B1, Dashboard builder (rows, blocks, tabs, filters, tables, flags)
+# Plan: Phase B2, Cards, multi-row cards, notes with `{Sum of Amount}`
 
-Status: **Phase B1 done** (32 tests in `tests/test_phase_b1.py`, 899 in all; checked in Chrome on the demo: tabs, drag into another row, toolbar, flags tab, phone width).
-Earlier plans: Phase A in `plan_phase_a.md`, phases 13b–14 in `plan_phase13_14.md`.
+Status: **built (2026-12-03)**: 20 tests in `tests/test_phase_b2.py`, 923 in all; `/code-review` done and fixed. Not yet checked in a browser.
+Earlier plans: B1 in `plan_phase_b1.md`, Phase A in `plan_phase_a.md`, phases 13b–14 in `plan_phase13_14.md`.
 
-Build order: A (done) → **B1** (this) → B2 cards, multi-row cards, notes with `{Sum of Sales}` → C Ask AI with `@` → D Upload reuses transform-data.
-B2 is grilled and planned after B1. Until then, today's KPI and note tiles keep working as they are.
+Build order: A (done) → B1 (done) → **B2** (this) → C Ask AI with `@` → D Upload reuses transform-data.
 
 ## Why
-Today a dashboard is one long grid of tiles with 4 widths and a packing trick. Users want:
-- a simple layout: rows with equal blocks;
-- tabs;
-- filters per tab;
-- tables of raw data;
-- a place for exceptions.
+Today a KPI and a note value both need a **saved query** first. To show "Total sales" you save a query, then pick its value. Users want:
+- a number straight from the data: `sales` → `Amount` → `Sum` = **₹ 1.2 Cr**;
+- several numbers in one block, or one line per group: *Delhi ₹40 L · Pune ₹30 L*;
+- live numbers in a note without typing mistakes.
 
-## B1.1 Rows and blocks
+## Start fresh
+There are no old dashboards to keep, so nothing is converted:
+- **KPI is removed.** The **Card** block takes its place (same idea, more ways to get the number).
+- **Note values `[[Avg of Price]]` are removed.** Only `{Sum of Amount}` stays.
+- A recipe or dashboard that still has a `kpi` block or `[[…]]` values shows that block as:
+  "This block is from an older version. Remove it and add a Card." The recipe still loads.
 
-| Today | After B1 |
-|---|---|
-| Tiles, each ⅓ / ½ / ⅔ / full wide, packed | **Rows**. Each row holds 1 to 5 **blocks**, all the same width (100%, 50%, 33%, 25%, 20%) |
-| Each tile short or tall | Each **row** has one height: **S** (~140px, one number), **M** (~340px, a normal chart), **L** (~540px, a tall chart) |
-| Packing script | Removed. Rows are plain flex rows. On a phone every block is full width |
+## One way to pick a value: field → measure
+Used by cards, multi-row cards and note values.
+1. Pick a **field** (searchable list; ƒ calculated fields are in it, marked ƒ).
+2. Pick a **measure**. Only measures that fit the field are offered (from `measures.py`):
+   - `Amount` (number) → Sum, Average, Min, Max, Median…
+   - `Branch` (text) → Count, Distinct Count, Most Common…
+   - `Bill date` (date) → Earliest, Latest, Distinct Months…
+   - "% of Total" is not offered (one grand total is always 100%).
+3. Optional **Only rows where**: up to 3 tests joined with AND, e.g. `Status = Paid`.
+   It uses the same filter box as the query screen.
 
-- **Heights are fixed.** Content taller than its block scrolls inside the block. Tables show 10 rows a page in S and M, and 25 in L.
-- **Widths come from the count.** Add a third block to a row and all three become 33%. There is no width menu and no question.
-- **Edit mode controls:**
-  - drag a block by ⠿, inside its row or into another row; it takes that row's width and height;
-  - a **full row** (5 of 5) refuses the drop: "This row is full (5 blocks). Drop it in another row.";
-  - each row has **＋ Add block** (hidden when full), an **S M L** height pick, **↑ ↓** to move the row, and **✕** to remove it;
-  - a row left empty shows "Empty row" until it is removed;
-  - **＋ Add row** sits at the bottom of each tab;
-  - each block has **Move to tab…** and ✕.
-- **Block kinds (B1):** Chart, Table, KPI, Note (all as today), plus three new ones: **Filter**, **Flag counts** and **Flagged rows** (below).
-- The 40-block limit stays, counted across all tabs.
+## B2.1 Card (replaces KPI)
+- Shows **one number**.
+- Source:
+  - **Dataset**: dataset → field → measure (+ optional "Only rows where");
+  - **Saved query**: one of its values (as the KPI did).
+- Keeps title (default: the value's name, e.g. "Sum of Amount"), subtitle, colour and tone.
+- **Short numbers**: ₹ 1.2 Cr, 45.3 L. The full number (₹ 1,20,34,500) shows on hover.
+  A **Show full number** tick shows it in full instead.
+- A new card gets a row of height **S**.
 
-## B1.2 Tabs
-- Every dashboard has at least one tab. The tab bar is always shown.
-- Up to 10 tabs.
-- In Edit mode you can:
-  - **＋ Add tab** (a plain tab, or **Exceptions & Flags**);
-  - rename a tab;
-  - move it **← →**;
-  - delete it, after a confirm: "Delete tab “Sales” and its 6 blocks?";
-  - keep at least one tab, since the last one can't be deleted.
-- The open tab is kept in the address (`?tab=2`), so a link opens the same tab.
-- Only the open tab's blocks load. The other tabs load when you click them.
+## B2.2 Multi-row card
+- Optional **Group by** (one field) plus **1 to 4 values** (each field → measure).
+  - No group: one card with the values stacked: *Sales ₹1.2 Cr · Cost ₹80 L · Profit ₹40 L*.
+  - With a group: one line per group: *Delhi — Sales ₹40 L, Qty 1,200*.
+- Source: a dataset (as above, with an optional "Only rows where") or a saved query.
+- **Lines to show**: 1 to 20 (default 10), sorted by the first value, largest first. No "Others" line.
+- Clicking a line filters the other blocks in the tab, like clicking a bar.
+- Short numbers as on a card.
+- A new multi-row card gets a row of height **M**.
 
-## B1.3 Filters
-- **Common filters** are today's filter bar. It moves above the tab bar and applies to **every tab**.
-- **Tab filters** are **Filter blocks**. A Filter block holds one field's test, e.g. "Branch is one of Delhi, Pune", and applies only to the blocks in **its own tab**.
-- Common and tab filters combine with AND. Example: common Year = 2026 and tab Branch = Delhi means 2026 Delhi rows.
-- **Click filters** (clicking a bar or slice) apply only inside the tab you clicked in.
-- If a block's data doesn't have the filter's field, the block ignores that filter and shows a small note: "Branch filter not applied (no such field)". This is today's behaviour.
-- Flag blocks ignore every filter and show the same kind of note.
+## B2.3 Notes with `{Sum of Amount}`
+- Each note has one **Dataset** pick. `{Sum of Amount}` always means that dataset's `Amount`.
+  (For values from two datasets, use two notes.)
+- **＋ Insert value** opens a small box:
+  field → measure → optional "Only rows where" → optional label (e.g. `{Paid amount}`) → **Insert**.
+  The value goes in at the cursor.
+- The text can still be edited by hand. A `{…}` that matches no value shows **⚠ unknown value** with a hover reason,
+  e.g. "No field Amout in sales". The note still saves.
+- Values use short numbers (full on hover).
+- Formatting (`# Heading`, `**bold**`, lists, links) stays as today.
 
-## B1.4 Table block: dataset or query
-- The source picker has two choices:
-  - **Dataset**: "raw rows, as uploaded". Example: every sale line.
-  - **Query**: "calculated results". Example: total sales per branch.
-- A dataset table shows every column, with search, sort and pages.
-- Every table block shows django-datatable's toolbar with **S / M / L** row density, **Lines**, and **Columns** (hide or show columns).
-  - These are switched on with the package's own options (`density_switch`, `border_toggle`, `column_toggle`).
-  - We don't change the package.
-- Filters and click filters work on a dataset table too, since a dataset table has the same fields.
-
-## B1.5 Exceptions & Flags tab
-- A **new** dashboard gets an "Exceptions & Flags" tab when Exceptions is switched on (`ALLOW_EXCEPTIONS`).
-- Old dashboards don't get one, but **＋ Add tab → Exceptions & Flags** adds it.
-- It is a normal tab: you can edit it, add blocks to it and delete it.
-- It starts with two rows:
-  - **Flag counts**: open flags by severity, e.g. High 4 · Medium 12 · Low 3. Each number links to the Flagged page.
-  - **Flagged rows**: a table of open flags (severity, rule, reason, row id, group, amount) with the datatable toolbar.
-- Both blocks show only flags from the **datasets this dashboard uses**, matched by dataset name.
-- The tab name shows a count badge of open flags, e.g. "Exceptions & Flags (19)".
-- When Exceptions is switched off, flag blocks say "Exceptions & Flags is switched off on this server."
-
-## B1.6 Old dashboards, recipes, export
-- **Old dashboards** (made before B1) open in a single tab, "Overview". **Each old tile becomes its own row**, in the same order. This is the simple way: nothing is guessed.
-  - Row height: KPI and note tiles get S, short tiles get M, tall tiles get L.
-  - You can then drag blocks together, e.g. three KPIs into one row.
-- **Recipes:** old recipes still load, converted the same way. New recipes save tabs, rows and the new block kinds. A dataset table block is saved by the dataset's name, like other recipe items.
-- **⤓ HTML export:** every tab, one after another, each under its tab name, with rows laid out as on screen.
-- **Add to dashboard** (from the chart or query screen) adds a new full-width M row at the bottom of the **first** tab.
+## B2.4 Same for all three
+- Common filters, tab Filter blocks and chart clicks apply.
+  A block without the filter's field shows "Branch filter not applied (no such field)".
+- Recipes save them by dataset name and field names, like other recipe items.
+- ⤓ HTML export shows them as on screen.
+- Every choice has a tooltip (e.g. the measure list says what each measure does).
 
 ## How it is stored (in memory, as today)
 ```
-Dashboard
-  filters        common filters (as today)
-  tiles          every block (as today, plus kinds filter / flag_counts / flag_rows)
-  tabs           [Tab(tab_id, name, rows=[Row(row_id, height S|M|L, tile_ids=[3, 7])])]
-DashboardTile adds: source (query | dataset), dataset_id, filter (one FilterItem)
+DashboardTile (kind: card | multi_card | note | chart | table | filter | flag_counts | flag_rows)
+  source        dataset | query
+  dataset_id    card, multi-row card, note
+  query_id      card / multi-row card from a saved query
+  values        [CardValue(column, agg, label, number_format, filters)]
+                card: 1 value · multi-row card: 1–4 · note: one per inserted {label}
+  filters       card / multi-row card: its "Only rows where" (a note value keeps its own)
+  group_by      multi-row card: a field or ""
+  line_count    multi-row card: 1–20 (default 10)
+  full_number   card: show the full number
+  title, subtitle, color, tone, text   as today
+Removed: NoteValue, kind "kpi" (value_key stays: a card from a saved query needs it)
 ```
-A tile's old `width` and `height` are used once, when an old dashboard is converted, and are then ignored.
 
-## Not in B1
-- New **cards**, **multi-row cards** and notes with `{Sum of Sales}`: these are B2.
-- Ask AI and the Upload changes: these are C and D.
+## Not in B2
+- Comparison lines ("▲ 12% vs last month"), targets and budgets.
+- A drop-down that opens while typing `{` in a note.
 
 ## Files (expected)
-- `workspace.py`: `DashboardTab`, `DashboardRow`, new tile fields.
+- `workspace.py`: `CardValue`; tile fields above; `NoteValue` removed.
 - `dashboard.py`:
-  - converting old dashboards;
-  - row and tab helpers (add, move, full-row check);
-  - tab filters;
-  - dataset tables;
-  - flag blocks.
-- `dashboard_views.py`:
-  - tab actions: add, rename, move, delete;
-  - row actions: add, height, move, remove;
-  - block move (drag, and Move to tab);
-  - the table toolbar;
-  - the filter block.
-- `recipe.py` (tabs and rows; old recipes converted), `export_views.py` (tabs) and `urls.py`.
-- Templates:
-  - `dashboard.html`: the tab bar, and the packing script removed;
-  - `partials/dashboard_grid.html`: rows instead of the packed grid;
-  - `partials/dashboard_tile.html`: the filter block and the flag blocks;
-  - `partials/add_tile_dialog.html`: the source picker and the new kinds;
-  - `dashboard_export.html`.
+  - the value question (field → measure → filters → one number, or one line per group);
+  - card, multi-row card, note `{…}` rendering; short numbers;
+  - KPI and `[[…]]` code removed; old blocks show the "older version" message.
+- `measures.py`: measures that fit a field (if not already there), short-number formatting.
+- `dashboard_views.py`: card / multi-row card forms, the Insert value box, field → measure options (HTMX).
+- `recipe.py`, `export_views.py`, `urls.py`.
+- Templates: `add_tile_dialog.html`, `dashboard_tile.html`, `note_editor.html`, `dashboard_export.html`,
+  plus a new `partials/value_picker.html` (field → measure → filters), shared by all three.
+- Remove KPI / `[[…]]` bits from `views.py`, `sql_query.py`, `templatetags/my_insights.py` and other templates that use them.
 - Docs: `docs/project.md` (dashboard step) and `docs/user_guide.html`.
 
-## Tests (new file `tests/test_phase_b1.py`)
-- **Rows:**
-  - add a block and widths share out (3 blocks → 33%);
-  - a 6th block is refused;
-  - dragging into a full row is refused with the message;
-  - a moved block takes the new row's height;
-  - move a row up or down, and remove it.
-- **Tabs:**
-  - add, rename, move, delete with its blocks;
-  - the last tab can't be deleted;
-  - the limit is 10;
-  - `?tab=` opens that tab;
-  - Move to tab works.
-- **Filters:**
-  - common filters reach every tab;
-  - a tab filter reaches only its own tab;
-  - common AND tab combine (Year 2026 + Delhi);
-  - a missing field gives the "not applied" note;
-  - clicks stay in their own tab.
-- **Table:**
-  - a dataset table shows raw rows, and filters apply to it;
-  - the toolbar has S/M/L, Lines and Columns, for both a dataset and a query table.
-- **Flags:**
-  - a new dashboard gets the tab when Exceptions is on, and not when it is off;
-  - counts by severity cover only this dashboard's datasets;
-  - Flagged rows lists open flags;
-  - the tab badge count is right;
-  - the tab can be deleted and added back.
-- **Old data:**
-  - an old dashboard opens as one "Overview" tab with one row per tile and the right heights;
-  - an old recipe loads;
-  - a new recipe round-trips tabs and rows.
-- **Export:** HTML has every tab's name and blocks.
-- **Add to dashboard:** it lands in a new row on the first tab.
-- The full suite (867 tests) still passes.
+## Tests (new file `tests/test_phase_b2.py`)
+- **Picker:** a number field offers Sum/Average…; a text field doesn't offer Average; ƒ fields are listed; no % of Total.
+- **Card:**
+  - Sum of Amount from a dataset is right; with "Status = Paid" it's right;
+  - from a saved query's value;
+  - short form (1.2 Cr) and full number on hover; "Show full number" works;
+  - common, tab and click filters apply; a missing field gives the "not applied" note.
+- **Multi-row card:**
+  - no group: values stacked; with group: lines sorted largest first, capped at the line count;
+  - 5th value refused; line count outside 1–20 refused;
+  - clicking a line filters other blocks in the tab.
+- **Note:**
+  - `{Sum of Amount}` shows the number; a renamed label with a filter shows its own number;
+  - a typo shows ⚠ with the reason; the note still saves;
+  - Insert value puts the text at the cursor (view returns the right token).
+- **Old blocks:** a `kpi` block / `[[…]]` value shows the "older version" message; such a recipe still loads.
+- **Recipes:** cards, multi-row cards and notes round-trip.
+- **Export:** HTML shows the card number, the multi-row lines and the note values.
+- Old KPI / `[[…]]` tests are removed or moved to cards; the full suite passes.
 
 ## Done when
 - All tests pass.
-- The dashboard has been checked in the demo browser: drag between rows, a full row refused, tabs, filters, a phone width.
+- Checked in the demo browser: add each block, the field → measure picker, Insert value, filters and clicks, a phone width.
 - `/code-review` has been run and its findings fixed.
 - The "Current phase" line in `CLAUDE.md` has been updated.
 
-## Review fixes (after /code-review)
-- In Edit mode, a table's search or a Filter block's Apply no longer also saves and redraws the whole tab (only the tab's own form saves the layout).
-- A tab removed in another window is never swapped for another tab: Delete / Rename / ← → say "That tab was removed. Reload the page."
-- ＋ Add block only adds to a row of the open tab.
-- A "% of Total" value is not offered for KPIs and note values (one grand total is always 100%).
-- From Phase A: % values keep their % sign with 0 or 1 decimals too (charts and Excel), and an old Min / Max of a yes/no field stays in its dropdown so a later change keeps it.
-- Flag-block problems are logged before they are shown.
-- Kept as is: the HTML file writes its flagged-rows table by hand, like its other tables (the file has no server behind it, so django-datatable can't run there).
-
 ## Notes from the build
-- Old test files about tiles and filters run with Exceptions off (`no_flags_tab` fixture), so new dashboards there have no flags tab; the flags tab is tested in `test_phase_b1.py`.
-- `static/css/tailwind.css` was rebuilt (`tools/build_css.ps1`) for the new row and height classes. A host app rebuilds its own Tailwind (README step 5).
+- **One picker** (`value_picker.py`, `partials/value_picker.html`) serves cards, multi-row cards and a note's Insert. It is re-drawn by the server on every change, so lists only offer what fits.
+- **"Only rows where"** uses the dashboard filter's tests (is one of with ticks, contains, =, between, last … days…), not the query screen's whole filter box. Ticking values does not redraw the picker; **Done** does.
+- **Number format** (12,345 / ₹ 12,345 …) is picked per value, so a card can show ₹.
+- **Group by a date** gives one line per month.
+- **Multi-row card from a saved query**: its first Group by gives the lines and its first 4 numbers the columns. Lines of an SQL query can't be clicked (there is no field to filter by).
+- **✎ on a card** changes its title, small line and "Show full number"; on a multi-row card, its title and lines to show. To change the numbers, remove the card and add a new one.
+- **Notes:** a `{…}` typed by hand is read as `{Measure of Field}` (e.g. `{Distinct Count of Item}`, `{Count of rows}`, or a total formula's own name). Inserted values are kept only while their `{name}` is in the text.
+- **Old recipes:** a `kpi` block loads and says "from an older version"; old `[[…]]` note values are dropped and show "⚠ older value".
+- Tests about KPIs moved to cards (same checks); `test_notes.py` was rewritten for `{…}`.
+- `static/css/tailwind.css` was rebuilt for the new classes.
+
+## Review fixes (after /code-review)
+- `{…}` is a value only when it is an inserted name, reads "Something of Something" (typos get ⚠ with the reason), or is a total formula's name. Other braces stay text, e.g. `{customer_id}`.
+- A note shows at most 10 live values, typed ones included; the 11th says why.
+- A multi-row card from a saved query asks it largest-first with the card's own line count (not sorted after the row cap), and both kinds say "Showing the top 10 lines; there are more."
+- ₹ 99,99,999 shows as ₹ 1 Cr, not ₹ 100 L.
+- Recipes: a typed `{Sum of Amount}` follows a combined dataset's renamed column.
+- A total formula's hint says `{Margin %}`; preview problems are logged; changing a note's dataset before opening ＋ Insert value no longer throws a JS error.
+- Kept as is: the multi-row card's small table (at most 20 lines, no search / sort / pages / CSV) is drawn by hand, not with django-datatable. It is a card, not a data table.
+
+## Browser check fixes (2026-12-03)
+- **Table in a block vanished on sort / clear filter**: django-datatable writes those links as `?sort=…`, so they went to the dashboard page. Fixed in django-datatable 0.4.1: its links now start with `base_url` (the block's own address). my-insights is on 0.4.1.
+- **Common filters**: only Edit mode adds or removes them (+ Add filter, ✕, Remove all). On the dashboard people change the values only; with no filters there is no bar.
+- **Row height in Edit mode**: a block's body now has the row's height (S / M / L), so a change shows at once.
+- **Colour**: moved into the ✎ box (saved with its Save; Cancel puts it back). The 🎨 menu is gone: its picks were never saved.

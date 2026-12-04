@@ -20,12 +20,12 @@ from my_insights.recipe import (
 from my_insights.workspace import (
     ApiSource,
     CalculatedField,
+    CardValue,
     ChartSpec,
     FilterItem,
     GroupItem,
     LinkSpec,
     LinkStep,
-    NoteValue,
     QuerySpec,
     SavedChart,
     SavedQuery,
@@ -95,12 +95,13 @@ def build_setup(workspace, sales, items):
     workspace.charts |= {chart.chart_id: chart, own.chart_id: own}
     board = dash.create(workspace, "Monthly review")
     dash.add_tile(board, "chart", chart_id=chart.chart_id)
-    dash.add_tile(board, "kpi", query_id=by_branch.query_id, value_key="v1")
+    dash.add_tile(board, "card", query_id=by_branch.query_id, value_key="v1")
     dash.add_tile(
         board,
         "note",
-        text="Best: [[Top]]",
-        values=[NoteValue(on_made.query_id, "v1", "Top")],
+        text="Best: {Top}",
+        dataset_id=made.dataset_id,
+        values=[CardValue("Sum of Profit", "max", "Top")],
     )
     board.filters = [FilterItem("d1", "Branch", op="in", values=["MUM"])]
     return made
@@ -249,10 +250,11 @@ def test_apply_rebuilds_everything_on_the_new_files(setup):
     ).rows
     assert sorted(row["v0"] for row in rows) == [60, 300]  # December's profit
     board = next(iter(other.dashboards.values()))
-    chart_tile, kpi, note = board.tiles
+    chart_tile, card, note = board.tiles
     assert other.charts[chart_tile.chart_id].name == "Name chart"
-    assert other.queries[kpi.query_id].name == "Profit by branch"
-    assert other.queries[note.values[0].query_id].name == "Top branch"
+    assert other.queries[card.query_id].name == "Profit by branch"
+    assert other.datasets[note.dataset_id].query_id is not None  # the made dataset, again
+    assert [(v.column, v.agg, v.label) for v in note.values] == [("Sum of Profit", "max", "Top")]
     assert board.filters[0].column == "Branch"
     own = next(c for c in other.charts.values() if c.own_query)
     assert other.datasets[own.own_query.dataset_id].name == "items"

@@ -210,38 +210,46 @@ class SavedChart:
 
 
 @dataclass
-class NoteValue:
-    """A live number inside a note: a saved query's value, worked out like a KPI.
-    Shown where the note's text has [[label]], e.g. [[Avg of Selling price]] → ₹ 1,245.50."""
+class CardValue:
+    """One number picked field → measure, e.g. Sum of Amount, worked out straight from a
+    dataset (no saved query). Cards, multi-row cards and note values use it. A note value
+    has its own "Only rows where" tests and is shown where the note's text has {label}."""
 
-    query_id: int
-    value_key: str
-    label: str
+    column: str  # a column or calculated field; "*" = Count of rows
+    agg: str  # a measures.MEASURES key, "rows" (Count of rows) or "formula" (a total formula)
+    label: str = ""  # "" = the default, e.g. "Sum of Amount"
+    number_format: str = ""  # querying.NUMBER_FORMATS key; "" = default
+    filters: list[FilterItem] = field(default_factory=list)  # note values only
 
 
 @dataclass
 class DashboardTile:
-    """One block on a dashboard. Chart / Table / KPI tiles point at a saved chart or query (by
-    id, not a copy), so editing the chart changes the tile. Holds no data. Where it sits
+    """One block on a dashboard. Chart / Table tiles point at a saved chart or query (by id,
+    not a copy), so editing the chart changes the tile. A card or multi-row card asks a
+    dataset itself (field → measure) or reads a saved query. Holds no data. Where it sits
     (tab, row) is kept in Dashboard.tabs."""
 
     tile_id: int
-    kind: str  # chart | table | kpi | note | filter | flag_counts | flag_rows
+    kind: str  # chart | table | card | multi_card | note | filter | flag_counts | flag_rows
     chart_id: int | None = None
-    query_id: int | None = None  # table and KPI tiles
-    value_key: str = ""  # KPI: which value of the query (ValueItem.key)
-    title: str = ""  # KPI title ("" = the value's name)
-    subtitle: str = ""  # KPI: a small line under the number
+    query_id: int | None = None  # table, and a card / multi-row card from a saved query
+    value_key: str = ""  # card from a saved query: which value (ValueItem.key)
+    title: str = ""  # card / multi-row card title ("" = the value's name)
+    subtitle: str = ""  # card: a small line under the number
     text: str = ""  # note
-    values: list[NoteValue] = field(default_factory=list)  # note: live values in the text
-    color: str = ""  # KPI / note: "" (plain) or a TILE_COLORS key, e.g. green
+    values: list[CardValue] = field(default_factory=list)  # card 1, multi-row 1–4, note {…}
+    color: str = ""  # card / note: "" (plain) or a TILE_COLORS key, e.g. green
     tone: str = "soft"  # soft (light tint) | strong (full colour)
     # Before tabs and rows: the tile's own size. Used once, to turn an old dashboard into rows.
     width: str = "half"  # third | half | two_thirds | full
     height: str = "short"  # short | tall
-    source: str = "query"  # table: query (calculated results) | dataset (raw rows)
-    dataset_id: int | None = None  # table from a dataset
+    source: str = "query"  # table / card / multi-row card: query | dataset
+    dataset_id: int | None = None  # table, card, multi-row card or note from a dataset
     filter: FilterItem | None = None  # filter block: its one test, for its own tab
+    filters: list[FilterItem] = field(default_factory=list)  # card / multi-row: Only rows where
+    group_by: str = ""  # multi-row card: one line per value of this field ("" = no group)
+    line_count: int = 10  # multi-row card: lines shown, 1–20
+    full_number: bool = False  # card: ₹ 1,20,34,500 instead of ₹ 1.2 Cr
 
 
 @dataclass

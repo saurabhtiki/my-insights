@@ -141,7 +141,7 @@ STEPS = [
         "dashboards",
         "Dashboards",
         "my_insights:dashboards",
-        "Put saved charts, tables, KPI numbers and notes side by side on one page",
+        "Put saved charts, tables, cards and notes side by side on one page",
     ),
     (
         "exceptions",

@@ -305,13 +305,13 @@ def key_of(name: str) -> str:
 
 def test_sql_kpi_reads_the_first_row_and_warns(loaded):
     board, kpi = board_with(
-        loaded, "SELECT SUM(Amount) AS Total FROM Sales", "kpi", value_key=key_of("Total")
+        loaded, "SELECT SUM(Amount) AS Total FROM Sales", "card", value_key=key_of("Total")
     )
     view = dash.build_tile(loaded, board, kpi, dash.dashboard_fields(loaded, board), [])
-    assert view.kpi_value == "650" and not view.problem
-    board, kpi = board_with(loaded, BY_BRANCH, "kpi", value_key=key_of("Sales"))
+    assert view.card_value == "650" and not view.problem
+    board, kpi = board_with(loaded, BY_BRANCH, "card", value_key=key_of("Sales"))
     view = dash.build_tile(loaded, board, kpi, {}, [])
-    assert view.kpi_value == "50" and "first row only" in view.notes[-1]
+    assert view.card_value == "50" and "first row only" in view.notes[-1]
     choices = dash.value_choices(loaded, loaded.queries[kpi.query_id])
     assert choices == [(key_of("Sales"), "Sales")]
 
@@ -393,10 +393,12 @@ def test_sorting_after_another_query_ran_does_not_crash(client, loaded):
 
 
 def test_sort_click_on_the_sql_screen_keeps_every_column(client, loaded):
-    # The table's sort links are "?draft=…&sort=…" on the SQL screen's own address.
+    # The table's sort links: "/query/table/<draft>/?draft=…&sort=…" (django-datatable
+    # 0.4.1+), or before that "?draft=…&sort=…" on the SQL screen's own address.
     page = html.unescape(post(client, "SELECT * FROM Sales").content.decode())
-    link = re.search(r'hx-get="(\?draft=\w+&sort=s0)"', page).group(1)
-    table = client.get(SQL_URL + link, headers=HTMX).content.decode()
+    link = re.search(r'hx-get="([^"?]*\?draft=\w+&sort=s0)"', page).group(1)
+    table = client.get(link if link.startswith("/") else SQL_URL + link, headers=HTMX)
+    table = table.content.decode()
     assert table.count("<th") == page.count("<th") and table.count("<td") == 20
     assert "Mumbai" in table and "LIMIT" not in table  # the sorted result, not a fresh page
 
@@ -428,7 +430,7 @@ def test_recipe_with_an_sql_chart_and_kpi_loads_again(loaded):
     loaded.charts[1] = SavedChart(1, "Bars", chart, query_id=1)
     board = dash.create(loaded, "Board")
     dash.add_tile(board, "chart", chart_id=1)
-    dash.add_tile(board, "kpi", query_id=1, value_key=key_of("Sales"))
+    dash.add_tile(board, "card", query_id=1, value_key=key_of("Sales"))
     read = recipe.read_recipe(json.dumps(recipe.to_recipe(loaded, "R")).encode())
     _, other = store.create()
     load_file(other, "Sales.csv", csv_bytes(*SALES))
@@ -438,7 +440,7 @@ def test_recipe_with_an_sql_chart_and_kpi_loads_again(loaded):
     fields = dash.dashboard_fields(other, new_board)
     drawn = dash.build_tile(other, new_board, new_board.tiles[0], fields, [])
     kpi = dash.build_tile(other, new_board, new_board.tiles[1], fields, [])
-    assert drawn.option is not None and kpi.kpi_value == "50", (drawn.problem, kpi.problem)
+    assert drawn.option is not None and kpi.card_value == "50", (drawn.problem, kpi.problem)
 
 
 def test_follow_up_describes_only_the_sql_tables(client, loaded, monkeypatch):
