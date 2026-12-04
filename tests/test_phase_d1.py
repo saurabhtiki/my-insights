@@ -199,6 +199,23 @@ def test_change_steps_reopens_with_the_steps_and_replaces_in_place(client):
     assert count.fetchall() == [(4,)]
     text = client.get(reverse("my_insights:home")).content.decode()
     assert "no longer has: Paid" in text
+    assert "Updated from Transform Data: sales (4 rows), customers (2 rows)." in text
+    assert "Loaded from Transform Data:" not in text
+
+
+def test_no_link_hint_for_a_table_already_joined_in(client):
+    """sales_clean already has the customers' columns (joined in Transform Data): no hint."""
+    from my_insights.linking import suggest_links
+
+    joined = SALES.merge(CUSTOMERS, on="Customer ID")
+    open_transform(client)
+    send(client, {"sales_clean": joined, "customers": CUSTOMERS})
+    assert suggest_links(workspace_of(client)) == []
+    open_transform(client)
+    send(client, {"sales": SALES, "customers": CUSTOMERS})  # not joined: the hint is back
+    hints = suggest_links(workspace_of(client))
+    names = {workspace_of(client).datasets[h.main_id].name for h in hints}
+    assert names == {"sales"}
 
 
 def test_a_renamed_dataset_is_still_replaced(client):

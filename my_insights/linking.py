@@ -496,7 +496,7 @@ def suggest_links(workspace: Workspace) -> list[Suggestion]:
     best: dict[tuple[int, int], Suggestion] = {}
     for lookup in base:
         for main in base:
-            if main is lookup:
+            if main is lookup or _has_all_columns(main, lookup):
                 continue
             main_unique = {c.name for c in unique_columns[main.dataset_id]}
             for right in unique_columns[lookup.dataset_id]:
@@ -548,6 +548,13 @@ def suggest_links(workspace: Workspace) -> list[Suggestion]:
     suggestions = family + [s for s in suggestions if (s.main_id, s.lookup_id) not in pairs]
     workspace.suggestion_cache = (key, suggestions)
     return suggestions
+
+
+def _has_all_columns(main: Dataset, lookup: Dataset) -> bool:
+    """`main` already holds every column of `lookup` (e.g. they were joined before upload),
+    so a link would pick up nothing new."""
+    have = {_plain(c.name) for c in main.columns}
+    return all(_plain(c.name) in have for c in lookup.columns)
 
 
 def _unique_columns(connection, dataset: Dataset) -> list[ColumnProfile]:

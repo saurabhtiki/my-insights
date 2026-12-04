@@ -15,7 +15,7 @@
 
   <div x-data="{ source: 'files' }" class="space-y-0">
   {% if allow_api or allow_db_connect or allow_transform %}
-  <div role="tablist" class="tabs tabs-lift">
+  <div role="tablist" class="tabs tabs-lift flex-nowrap overflow-x-auto whitespace-nowrap">
     <button type="button" role="tab" class="tab" :class="source === 'files' && 'tab-active'" :aria-selected="source === 'files'"
             @click="source = 'files'" title="Upload CSV, Excel, JSON or SQLite database files from your computer">Upload files</button>
     {% if allow_api %}

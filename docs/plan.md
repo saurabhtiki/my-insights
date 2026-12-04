@@ -2,7 +2,7 @@
 
 Status: **built (2026-12-04)**: 21 tests in `tests/test_phase_d1.py`, 1004 in all; transform-data 1181
 (pushed, `9360c03`); FinData 319 with the new transform-data. `/code-review` done and its 9 findings fixed.
-Still to do: the browser check.
+Browser check done (2026-12-04, desktop + phone 390 px): see "Browser check" below.
 Earlier plans: C2 in `plan_phase_c2.md`, C in `plan_phase_c.md`, B2 in `plan_phase_b2.md`, B1 in `plan_phase_b1.md`, A in `plan_phase_a.md`.
 
 Build order: A → B1 → B2 → C → C2 (all done) → **D1** (this) → D2 recipes replay the transform next month.
@@ -93,3 +93,15 @@ Transform Data (our sister add-on) already does all of that. D1 makes it a door 
 - A table of only blank rows is kept (0 rows, its types) instead of refused with "file" wording.
 - Errors name the table (`“sales”`), never the temporary `sales (new)`.
 - Http404s are logged; the badge tooltip mentions Change steps only when the button is there.
+
+## Browser check (2026-12-04, Playwright on the demo, desktop 1366 px and phone 390 px)
+Passed: tab → Transform Data opened empty → `sales.xlsx` (title rows, Total, N/A) + `customers.csv` → header row 4 found,
+skip last 1, N/A made blank → join + `Profit = [Sales] - [Cost]` → tick 2 → Send → both datasets (types right) →
+SQL query + dashboard card (Austin 110, Leeds 45, Pune 90) → Change steps → raw files again → steps re-ran → formula
+`- 10` → Send → same datasets replaced, dashboard 100 / 35 / 70. No console errors, no server errors. Phone layout fine.
+Small things seen, then fixed:
+- A re-send now says "Updated from Transform Data: … Queries, charts and dashboards now use the new data."
+  (new tables still say "Loaded from Transform Data").
+- The Step 1 tabs stay on one row and scroll sideways at phone width.
+- Transform Data logs a step's missing table at INFO (normal while Change steps waits for the raw files).
+- No Link hint when a dataset already has every column of the other (they were joined before sending).

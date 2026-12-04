@@ -97,13 +97,24 @@ def take_tables(request, recipe: dict, tables: dict, context: dict) -> str:
         check_capacity()
         _check_sizes(tables)
         with workspace.lock:
+            before = set(workspace.datasets)
             sent, notes = _load(workspace, recipe, tables, group)
     except (UploadRejected, ServerBusy) as error:
         logger.info("Tables from Transform Data refused: %s", error)
         raise HostRefused(f"{error} Nothing was sent to {HOST_NAME}.") from error
     flags = rules.run_after_load(request, workspace, sent)
+    added = [d for d in sent if d.dataset_id not in before]
+    updated = [d for d in sent if d.dataset_id in before]
     workspace.done_notice = [
-        f"Loaded from Transform Data: {names_and_rows(sent)}.",
+        *([f"Loaded from Transform Data: {names_and_rows(added)}."] if added else []),
+        *(
+            [
+                f"Updated from Transform Data: {names_and_rows(updated)}. "
+                "Queries, charts and dashboards now use the new data."
+            ]
+            if updated
+            else []
+        ),
         *notes,
         *(flag["message"] for flag in flags),
     ]
