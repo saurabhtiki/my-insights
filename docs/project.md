@@ -61,6 +61,7 @@ My Insights is a reusable Django add-on. Users upload 1 or more tabular data set
 - To reuse a recipe, the user uploads the new files and loads the recipe. A match screen guesses which dataset is which (same name, then similar name with the right columns) and lets the user change it.
 - Every column the recipe uses must be there. If one is missing, the screen names it (e.g. "“sales” is missing: Cost.") and Apply stays off, so no wrong report is ever shown.
 - Applying replaces the current queries, charts, dashboards and combined datasets; uploaded data stays. It is all or nothing.
+- Datasets sent from Transform Data: the recipe keeps its steps and how each raw input was read (header row, rows skipped at the bottom, odd-value choices; database / API). On the match screen the user gives next month's raw files (one box per file) and Apply runs the steps silently. A moved header is found; a failing step or new odd values open Transform Data with the data read, and its Send comes back to the match screen ("✓ Ready"). Without Transform Data installed, or for older recipes, such datasets are matched like uploaded files.
 - Secrets (API headers, keys in the address, the database password) are kept in plain text by default (`RECIPE_KEEP_SECRETS = True`, internal use). Set it to False and they are saved empty and asked on the match screen. Fetching from a recipe follows the same safety rules as a manual import.
 
 ## Security

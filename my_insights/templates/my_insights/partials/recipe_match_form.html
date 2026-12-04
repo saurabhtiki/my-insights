@@ -1,5 +1,6 @@
 {# One row per recipe dataset: which loaded dataset it uses. Changing a pick re-checks it. #}
 <form id="recipe-match" method="post" action="{% url 'my_insights:recipe_match' %}" class="card card-border bg-base-100"
+      enctype="multipart/form-data" hx-encoding="multipart/form-data"
       hx-post="{% url 'my_insights:recipe_match' %}" hx-trigger="change" hx-target="this" hx-swap="outerHTML">
   {% csrf_token %}
   <input type="hidden" name="token" value="{{ recipe.token }}">
@@ -22,6 +23,38 @@
       <a href="{% url 'my_insights:home' %}" class="btn btn-sm" title="Go to the upload box">Upload files</a>
     </div>
     {% endif %}
+
+    {% for group in raw_groups %}
+    {# The raw files (and logins) the Transform Data steps read: kept in memory until Apply. #}
+    <fieldset class="fieldset min-w-0 rounded-box border border-base-300 bg-base-200/40 p-4">
+      <legend class="fieldset-legend whitespace-normal" title="These datasets were cleaned in Transform Data. Apply reads the new raw data the same way and runs the same steps">
+        ⚙ Raw data for the Transform Data steps of {{ group.users|join:", " }}
+      </legend>
+      {% for file in group.files %}
+      <label class="flex flex-wrap items-center gap-2">
+        <span class="text-sm sm:min-w-48" title="Last time's file and how it was read. Give this month's file: it is read the same way">📄 {{ file.label }}</span>
+        <input type="file" name="{{ file.field }}" class="file-input file-input-sm w-full max-w-xs" accept=".csv,.xlsx,.xlsm,.json,.jsonl,.db,.sqlite,.sqlite3"
+               aria-label="This month's file for {{ file.file_name }}"
+               title="Pick this month's file in place of {{ file.file_name }}. Kept in memory only, until you apply or cancel">
+        {% if file.given %}<span class="badge badge-success badge-soft" title="Picked: it is read when you click Apply">✓ {{ file.given }}</span>{% endif %}
+      </label>
+      {% endfor %}
+      {% for fetch in group.fetches %}
+      <div class="text-sm">
+        <span title="Fetched again when you click Apply. Keys are not shown">↻ {{ fetch.where }}</span>
+        {% for field in fetch.fields %}
+        <label class="mt-1 block text-xs">
+          <span class="text-base-content/70">{{ field.label }}</span>
+          <input type="password" name="{{ field.name }}" class="input input-sm w-full max-w-xs" autocomplete="off"
+                 placeholder="{% if field.typed %}typed ✓ (type again to change){% elif field.saved %}saved (leave empty to keep it){% else %}type it here{% endif %}"
+                 title="Needed to fetch the data. Kept only until you log out, never put in the recipe">
+        </label>
+        {% endfor %}
+      </div>
+      {% endfor %}
+      <p class="label whitespace-normal">The header row, rows skipped at the bottom and odd-value choices are used again. If something new turns up, Transform Data opens so you can fix it.</p>
+    </fieldset>
+    {% endfor %}
 
     <div class="overflow-x-auto">
       <table class="table table-sm">
@@ -59,6 +92,9 @@
               <select name="match_{{ row.entry.id }}" class="select select-sm w-full max-w-xs" aria-label="Dataset for {{ row.entry.name }}"
                       title="Pick the dataset that holds this data now, e.g. this month's file">
                 <option value="">{% if row.entry.required %}— pick a dataset —{% else %}— skip it —{% endif %}</option>
+                {% if row.transform.can %}
+                <option value="transform" {% if row.picked == "transform" %}selected{% endif %}>⚙ Run the Transform Data steps on new raw data</option>
+                {% endif %}
                 {% if row.fetch and not row.fetch.off %}
                 <option value="fetch" {% if row.picked == "fetch" %}selected{% endif %}>{{ row.fetch.label }}</option>
                 {% endif %}
@@ -66,6 +102,9 @@
                 <option value="{{ option.dataset_id }}" {% if option.dataset_id == row.picked %}selected{% endif %}>{{ option.name }}</option>
                 {% endfor %}
               </select>
+              {% if row.transform.note %}
+              <div class="mt-1 text-xs text-warning" title="The recipe has cleaning steps for this dataset, but they need the Transform Data add-on">{{ row.transform.note }}</div>
+              {% endif %}
               {% if row.picked == "fetch" %}
               {% if row.fetch.where %}
               <div class="mt-1 text-xs text-base-content/60" title="Fetched again from here when you click Apply. Keys are not shown">{{ row.fetch.where }}</div>
@@ -101,6 +140,10 @@
             <td class="align-top">
               {% if row.problem %}
               <span class="badge badge-error badge-soft h-auto py-1 text-left" title="Upload a file with these columns, or pick another dataset">{{ row.problem }}</span>
+              {% elif row.picked == "transform" %}
+              <span class="badge badge-info badge-soft whitespace-nowrap" title="The raw data above is read and the steps run when you click Apply">⚙ On Apply</span>
+              {% elif row.transform.ready %}
+              <span class="badge badge-success badge-soft whitespace-nowrap" title="Sent from Transform Data after you fixed the steps">✓ Ready from Transform Data</span>
               {% elif row.picked == "fetch" %}
               <span class="badge badge-info badge-soft" title="Fetched again when you click Apply; its columns are checked then">↻ On Apply</span>
               {% elif row.picked %}

@@ -121,7 +121,25 @@ def take_tables(request, recipe: dict, tables: dict, context: dict) -> str:
         *(flag["message"] for flag in flags),
     ]
     logger.info("Took %s table(s) from Transform Data", len(sent))
+    if _back_to_recipe(workspace, context, sent):
+        return reverse("my_insights:recipe_match")
     return reverse("my_insights:home")
+
+
+def _back_to_recipe(workspace: Workspace, context: dict, sent: list) -> bool:
+    """Sent after a recipe's replay stopped (transform_replay): the recipe's rows now use
+    these datasets ("✓ ready"). False when that recipe is gone (applied or cancelled)."""
+    with workspace.lock:
+        recipe = workspace.pending_recipe
+        if not context.get("recipe_token") or recipe is None:
+            return False
+        if recipe.get("token") != context["recipe_token"]:
+            return False
+        ready = recipe.setdefault("transform_ready", {})
+        ready[context.get("recipe_group", "")] = {
+            d.transform_source.output.casefold(): d.dataset_id for d in sent
+        }
+    return True
 
 
 def _check_sizes(tables: dict) -> None:

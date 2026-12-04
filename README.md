@@ -44,7 +44,9 @@ only (DuckDB) and is never saved to disk or the database.
    }
    ```
    ⚠ With `RECIPE_KEEP_SECRETS` on, a recipe file holds passwords and API keys as plain text:
-   keep it inside the company, like your `.env` file.
+   keep it inside the company, like your `.env` file. This also covers datasets from Transform Data:
+   their recipe keeps the cleaning steps and how each raw input was read (file header row, database,
+   web API), so Apply runs the steps again on next month's raw files.
    Recipe hooks, e.g. in `stock_audit/recipes.py`:
    ```python
    def save(request, recipe: dict, name: str) -> str:

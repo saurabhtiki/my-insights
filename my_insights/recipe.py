@@ -5,7 +5,8 @@ small JSON with no data, so it can be saved and used again on new files.
     Dec: upload sales_dec.csv → Load recipe → match "sales" → sales_dec → Apply
 
 A recipe never holds rows or sample values. For API / database datasets it remembers where
-they came from (see recipe_sources), so Apply can fetch them again.
+they came from (see recipe_sources), so Apply can fetch them again. For datasets sent from
+Transform Data it holds the steps and where the raw inputs came from (see transform_replay).
 Applying is all or nothing: if a column the recipe uses is missing, nothing changes.
 """
 
@@ -29,6 +30,7 @@ from . import (
     recipe_sources,
     sql_check,
     sql_query,
+    transform_replay,
 )
 from .dashboard import (
     HEIGHTS,
@@ -91,6 +93,7 @@ def to_recipe(workspace: Workspace, name: str, keep_secrets: bool = True) -> dic
         ordered = _in_build_order(workspace)
         needs = _needed_columns(workspace, ordered)
         required = _required_sources(workspace)
+        transformed, transforms = transform_replay.for_recipe(workspace, keep_secrets)
         datasets = []
         for dataset in ordered:
             entry = {
@@ -120,6 +123,8 @@ def to_recipe(workspace: Workspace, name: str, keep_secrets: bool = True) -> dic
                 connection = recipe_sources.describe(workspace, dataset, keep_secrets)
                 if connection is not None:
                     entry["connection"] = connection
+                if dataset.dataset_id in transformed:
+                    entry["transform"] = transformed[dataset.dataset_id]
             datasets.append(entry)
         return {
             MARKER: VERSION,
@@ -151,6 +156,7 @@ def to_recipe(workspace: Workspace, name: str, keep_secrets: bool = True) -> dic
                 }
                 for d in workspace.dashboards.values()
             ],
+            **({"transforms": transforms} if transforms else {}),
         }
 
 
@@ -397,6 +403,8 @@ def _check(data: dict) -> dict:
                     checked["connection"] = recipe_sources.checked(entry["connection"], where)
                 except ValueError as error:
                     raise _Bad(str(error)) from error
+            if entry.get("transform") is not None:
+                checked["transform"] = entry["transform"]
         elif kind == "combined":
             link = _build(LinkSpec, entry.get("link"), f"{where}.link")
             for step in link.steps:
@@ -417,6 +425,10 @@ def _check(data: dict) -> dict:
             raise _Bad(f"{where}.id {dataset_id} is used twice.")
         ids.add(dataset_id)
         datasets.append(checked)
+    try:
+        transforms = transform_replay.checked(data, datasets)
+    except ValueError as error:
+        raise _Bad(str(error)) from error
     apis = {c["id"] for c in datasets if c.get("connection", {}).get("type") == "api"}
     for checked in datasets:
         connection = checked.get("connection", {})
@@ -508,6 +520,7 @@ def _check(data: dict) -> dict:
         "queries": queries,
         "charts": charts,
         "dashboards": dashboards,
+        "transforms": transforms,
     }
 
 
@@ -701,8 +714,15 @@ def guess_matches(recipe: dict, workspace: Workspace) -> dict[int, int | None]:
         lambda entry, d: d.name.casefold() == entry["name"].casefold(),
         lambda entry, d: _plain(d.name) == _plain(entry["name"]),
     ]
+    for entry in sources(recipe):  # sent from Transform Data after a stop: "✓ ready"
+        ready = transform_replay.ready_dataset(recipe, entry, workspace)
+        if ready is not None and ready.dataset_id not in used:
+            matches[entry["id"]] = ready.dataset_id
+            used.add(ready.dataset_id)
+        elif transform_replay.can_replay(recipe, entry):  # the steps run again on raw files
+            matches[entry["id"]] = transform_replay.TRANSFORM
     for entry in sources(recipe):  # fetched again from where it came from, when possible
-        if _can_fetch(entry, recipe):
+        if matches[entry["id"]] is None and _can_fetch(entry, recipe):
             matches[entry["id"]] = FETCH
     for test in tests:
         for entry in sources(recipe):
@@ -763,6 +783,11 @@ def match_problems(
     for entry in sources(recipe):
         if matches.get(entry["id"]) == FETCH:
             problem = recipe_sources.fetch_problem(entry, parent_pick(entry, matches), typed or {})
+            if problem:
+                problems[entry["id"]] = problem
+            continue
+        if matches.get(entry["id"]) == transform_replay.TRANSFORM:
+            problem = transform_replay.problem(recipe, entry, matches)
             if problem:
                 problems[entry["id"]] = problem
             continue

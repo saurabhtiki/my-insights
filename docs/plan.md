@@ -1,107 +1,94 @@
-# Plan: Phase D1, Upload & transform
+# Plan: Phase D2, recipes replay the transform
 
-Status: **built (2026-12-04)**: 21 tests in `tests/test_phase_d1.py`, 1004 in all; transform-data 1181
-(pushed, `9360c03`); FinData 319 with the new transform-data. `/code-review` done and its 9 findings fixed.
-Browser check done (2026-12-04, desktop + phone 390 px): see "Browser check" below.
-Earlier plans: C2 in `plan_phase_c2.md`, C in `plan_phase_c.md`, B2 in `plan_phase_b2.md`, B1 in `plan_phase_b1.md`, A in `plan_phase_a.md`.
+Status: **built (2026-12-04)**: 15 tests in `tests/test_phase_d2.py`; transform-data +13 (1194), FinData 319 with the
+new transform-data. `/code-review` done and its 10 findings fixed. Browser check done (desktop + phone): next month's
+Excel with a moved header + CSV → Apply → dashboard updated; N/A in Sales → stop → fixed in Transform Data → Send → Apply.
+Grill done and confirmed (2 rounds, 12 decisions).
+Earlier plans: D1 in `plan_phase_d1.md`, C2 in `plan_phase_c2.md`, C in `plan_phase_c.md`, B2 in `plan_phase_b2.md`,
+B1 in `plan_phase_b1.md`, A in `plan_phase_a.md`.
 
-Build order: A → B1 → B2 → C → C2 (all done) → **D1** (this) → D2 recipes replay the transform next month.
+Build order: A → B1 → B2 → C → C2 → D1 (all done) → **D2** (this).
 
 ## Why
-Step 1 loads a file, an API or a database straight in. Messy data can't be cleaned there:
-a title above the header, a `Total` row at the bottom, `N/A` in a number column, two files to join first.
-Transform Data (our sister add-on) already does all of that. D1 makes it a door into My Insights:
+In D1 a dataset sent from Transform Data is saved in a recipe like a plain uploaded file. Next month the user would have
+to clean the files again by hand. D2 makes the recipe replay the cleaning:
 
-> Step 1 → **Upload & transform** → Transform Data opens → add `sales.xlsx` + `customers.csv` (or a database / API)
-> → steps: join on Customer ID, `Profit = [Sales] - [Cost]` → tick `sales_clean` and `customers`
-> → **Send to My Insights** → both are datasets in Step 1 → queries, charts, dashboards as usual.
+> Load recipe → match screen: `sales.xlsx (header row 4, skip last 1)` [upload], `customers.csv` [upload],
+> `orders (database)` [Fetch again] → **Apply** → steps run in the background → `sales_clean`, `customers` made →
+> queries, charts, dashboards built. Transform Data opens only when something goes wrong.
 
 ## Decisions (grill, confirmed)
-1. A **4th tab** in Step 1 beside Upload files / From API / From database. Today's direct upload is **unchanged**.
-2. Transform Data hands back **several tables**, picked with ticks. This is a change in the transform-data repo;
-   FinData's one-table hand-off keeps working as it is.
-3. Inside Transform Data every source is offered: **files, database, web API**.
-4. **Change steps later**: a dataset that came from Transform Data shows **Change steps**. You pick the raw files again,
-   Transform Data opens with the steps ready, you edit, Send, and the datasets are **replaced under the same names**,
-   so queries, charts and dashboards keep working. Raw files are not kept in memory.
-5. **Optional install**: `uv add "my-insights[transform]"` (brings transform-data, data-core and pandas).
-   The tab shows only when it is installed and `ALLOW_TRANSFORM` is on (default on).
-6. **D2 (next)**: recipes replay it next month. Transform Data's recipe learns each input's source
-   (database / API connection, header row, rows skipped at the bottom, odd-value choices; same "blank secrets" rule).
-   My Insights' recipe carries it. Apply runs the steps silently and opens Transform Data only if a step fails.
-7. Dropped: the row picker / odd values inside My Insights' own upload (Transform Data's upload already has them).
+1. **Apply** runs the steps silently: one row per raw input on the match screen, no Transform Data page.
+2. Inputs remembered: **files** (header row, rows skipped at the bottom, odd-value choice per column),
+   **database** (server, database, user, password, SQL or table), **API** (address, method, headers, body, rows at).
+3. **Secrets**: My Insights keeps `RECIPE_KEEP_SECRETS` (default True). Transform Data's own recipe download gets the
+   same setting, default **False** (saved blank; a downloaded file travels).
+4. **Stops and opens Transform Data** (raw data read, steps loaded, a message naming the problem) when a step fails,
+   a sent table is not made, or a column has **new** odd values with no saved choice. All or nothing.
+5. transform-data gets `run_recipe_tables(recipe, inputs) → {name: table}`; one-table `run_recipe` stays (FinData).
+6. Transform Data's own page is unchanged: it only saves the new details into its recipe. No "fetch again" there.
+7. **One upload box per raw file** (an Excel file with two used sheets = one box), labelled with last month's name and settings.
+8. **Header moved**: try the saved row; if its names don't match last month's columns, search the first 20 rows for
+   the row that does; else stop (decision 4). Bottom rows: a saved count.
+9. **After a stop**: Send in Transform Data → back to the match screen, those inputs show "✓ ready from Transform Data"
+   → Apply again builds the rest.
+10. **Mixed recipe**: direct datasets keep today's rows; transform datasets show raw-input rows; one Apply.
+11. **Transform Data not installed**: transform datasets fall back to today's match (pick a cleaned dataset), with the note
+    "Steps can't run here: Transform Data is not installed."
+12. **Old recipes** (saved in D1, no input details) work the old way.
 
-## D1.A transform-data repo (change there, push, then upgrade here)
-- `open_for_host(..., several=False, return_hook=None)`:
-  - `several=True`: the page shows **ticks** instead of the one-table list, pre-ticked with the recipe's outputs
-    (else the tables the steps made). Button: "Send 2 tables to My Insights".
-    The hook gets `{name: DataFrame}` and the recipe with `outputs` = the ticked names.
-    None ticked → "Tick at least one table to send."
-  - `return_hook`: a dotted path for this open only (falls back to `TRANSFORM_DATA["RETURN_HOOK"]`),
-    so My Insights and FinData can live on one site.
-  - `several=False`: exactly today's behaviour.
-- Opened with **no tables**: "Add data" (file / database / API) stays on the page in host mode, so the user can add
-  several sources. With a recipe's steps waiting, the page lists the input tables it still needs.
-- Tests there: several ticks → hook gets a dict; none ticked refused; one-table path unchanged; per-open hook used;
-  empty open shows Add data.
+## D2.A transform-data repo (change there, push, then upgrade here)
+- **Remember each input**: a table keeps its `InputSource` after load (file: file name, sheet, header row, skip bottom,
+  odd-value choices `{column: blank|zero|keep}`; database: `Server` fields + select/table; API: url, method, headers,
+  body, rows_at). `PipelineTable` → recipe `tables[i]["source"]`. Recipe `version` bumped; old recipes still read.
+- **Secrets**: `TRANSFORM_DATA["RECIPE_KEEP_SECRETS"]` (default False) for its own download; `recipe_dict(...,
+  keep_secrets=)` so a host decides for itself.
+- **Re-read an input**: `read_input(source, file_bytes | None, typed_secrets) → (frame, problem)`, using data-core
+  (`load_file` with header row / skip bottom, `reading(...).rows(select)`, `fetch_json`). Header moved → search the
+  first 20 rows. New odd values without a saved choice → a problem, not a guess.
+- **`run_recipe_tables(recipe, inputs) → {output: frame}`**; raises `RecipeFailed` (step number, message).
+- Tests: each source kind remembered and in the recipe; secrets blank/kept; re-read with the same settings; header moved;
+  new odd values flagged; several outputs; one-table `run_recipe` and the host hand-off unchanged; old recipe reads.
 
-## D1.B my-insights
-- **Settings**: extra `transform`; `ALLOW_TRANSFORM = True`; tab shown only when `transform_data` is installed and in
-  `INSTALLED_APPS`. Demo installs it (`/transform/`), `DATA_CORE` limits copied from `MY_INSIGHTS`, Tailwind scans its templates.
-- **`transform_link.py`**:
-  - `open_transform(request, recipe=None, replacing=())` opens Transform Data empty, for "My Insights", several tables.
-  - `take_tables(request, recipe, tables, context)` (the hook): each table → a dataset through the normal loader
-    (`write_raw` + `_build_dataset`, column types from the table, an empty table is kept). All or nothing.
-    Too big / out of memory → the message shows on the Transform Data page and nothing is added.
-    A name that came from the same transform is **replaced in place** (`swap_in_fresh`); another name is new
-    (a clash with unrelated data gives "sales (2)"). Exceptions rules run after. Message:
-    "Loaded from Transform Data: sales_clean (1,240 rows), customers (85 rows)".
-  - Each dataset remembers the transform's steps (`TransformSource`: the recipe, no data).
-- **Screens**: Step 1 tab **Upload & transform** (what happens + example, button **Open Transform Data**).
-  Dataset card: badge **🔧 Transform Data** (tooltip: number of steps) and **Change steps**
-  (tooltip: "Pick the raw files again; the steps open ready to edit").
-- **Recipes**: in D1 these are saved like normal uploaded datasets (match screen as today). Replay is D2.
-- **Docs**: `project.md` item 1, `user_guide.html`, README (install + settings).
+## D2.B my-insights
+- **Save**: a Transform Data dataset's recipe entry gets `transform` = {group, output, the Transform Data recipe}
+  (secrets by `RECIPE_KEEP_SECRETS`). Datasets of one transform share one recipe (stored once per group).
+- **Match screen**: per transform group, one row per raw file (upload box) / database / API (Fetch again, secrets asked
+  when blank). "✓ ready from Transform Data" after a stop-and-Send. Not installed / old recipe → today's row.
+- **Apply**: read inputs → `run_recipe_tables` → datasets (same loader as D1) → rest of the recipe as today.
+  All or nothing. A problem → Transform Data opens via `open_for_host` with the read tables + steps, `context` marks the
+  pending recipe; `take_tables` stores the result and returns to the match screen.
+- Docs: `project.md` recipes, `user_guide.html`, README (new setting).
 
-## Tests (`tests/test_phase_d1.py`)
-- Tab only when installed + switched on; the URLs give 404 otherwise.
-- Open → Transform Data in host mode, empty, for "My Insights".
-- Two tables sent → two datasets with the right types (number, date, text, yes/no), rows and profile; an empty table kept.
-- Too many rows / memory → refused on the Transform Data page, nothing added.
-- Change steps → steps preloaded; sending again replaces in place: same id and name, a saved query and a dashboard
-  card still work, a removed column is noted.
-- Name clash with unrelated data → "sales (2)". Exceptions rules run after a send.
-- End to end through Transform Data's real pages: upload CSV → one step → tick 2 → Send.
-- Full suites pass (my-insights 954 + new, transform-data, FinData).
+## Tests (`tests/test_phase_d2.py`)
+- Saved recipe carries the transform (once per group); secrets blank when `RECIPE_KEEP_SECRETS=False`.
+- Apply with new raw files → datasets rebuilt, query + dashboard card show the new numbers.
+- Database and API inputs fetched again (fakes, as in the C-phase tests).
+- Header moved → still works. New N/A in a column → stop → Transform Data opens with the data → Send → match screen
+  "ready" → Apply → done.
+- Mixed recipe; not installed → cleaned-dataset row + note; old D1 recipe → old way.
+- Full suites pass in my-insights, transform-data and FinData.
 
 ## Done when
 - All tests pass in the three repos.
-- Browser check: a messy Excel (title rows, Total, N/A) + a CSV → join + formula → Send 2 → query + dashboard card →
-  Change steps → edit → Send → the dashboard updates. Also at phone width.
+- Browser check: save recipe → new month's messy Excel + CSV → Apply → dashboard updated; one stop-and-fix path.
 - `/code-review` run and fixed. "Current phase" in `CLAUDE.md` updated.
 
 ## Notes from the build
-- Sent tables go through the normal loader, so types are worked out from the values, as for a file
-  (a column of `001`-style codes stays text). Blank rows are skipped, as for a file.
-- The tab also needs Transform Data's URLs; without them it is hidden.
-- The demo gives Transform Data its own memory budget (150 MB) next to My Insights' (350 MB).
-- `my-insights[transform]` points straight at GitHub (a host's install doesn't read our `[tool.uv.sources]`).
+- The Transform Data recipe keeps `version` 1: `source` is an extra key, so older copies of Transform Data still read it.
+- Every input remembers its odd-value choices; a column left as text counts as "keep", so only *new* odd values stop a replay.
+  After a stop, those columns are marked "keep" in the steps sent back, so next month they don't stop it again.
+- The raw files picked on the match screen stay in memory until Apply / Cancel (like an upload waiting to be checked);
+  after a stop they are dropped (Transform Data has the data).
+- A replay makes **new** datasets (as an upload of next month's file does); the recipe then points at them.
 
 ## Review fixes (after /code-review)
-- A table with no columns: "“x”: It has no columns." instead of a database error.
-- A table not ticked on Change steps keeps the **newest** steps, so opening it later can't undo newer edits.
-- A table of only blank rows is kept (0 rows, its types) instead of refused with "file" wording.
-- Errors name the table (`“sales”`), never the temporary `sales (new)`.
-- Http404s are logged; the badge tooltip mentions Change steps only when the button is there.
+- Damaged `transforms` (tables not objects, no file name, an output the steps don't make) are refused on load.
+- Unreadable steps, Transform Data without its addresses, an output not made: a message on the match screen, never a 500.
+- The steps' tables go through the same row and memory limits as a Send.
+- Picks made on the match screen survive a trip to Transform Data; an output renamed in capitals is still "ready".
+- Nothing made by the replay is left behind on any error; an empty file pick never replaces a file given before.
+- Saving uses the newest steps of a group (the recipe that makes most of its tables).
 
-## Browser check (2026-12-04, Playwright on the demo, desktop 1366 px and phone 390 px)
-Passed: tab → Transform Data opened empty → `sales.xlsx` (title rows, Total, N/A) + `customers.csv` → header row 4 found,
-skip last 1, N/A made blank → join + `Profit = [Sales] - [Cost]` → tick 2 → Send → both datasets (types right) →
-SQL query + dashboard card (Austin 110, Leeds 45, Pune 90) → Change steps → raw files again → steps re-ran → formula
-`- 10` → Send → same datasets replaced, dashboard 100 / 35 / 70. No console errors, no server errors. Phone layout fine.
-Small things seen, then fixed:
-- A re-send now says "Updated from Transform Data: … Queries, charts and dashboards now use the new data."
-  (new tables still say "Loaded from Transform Data").
-- The Step 1 tabs stay on one row and scroll sideways at phone width.
-- Transform Data logs a step's missing table at INFO (normal while Change steps waits for the raw files).
-- No Link hint when a dataset already has every column of the other (they were joined before sending).
+## Browser check fixes
+- Phone width: the raw-files box was wider than the screen (a fieldset does not shrink by itself); it now wraps.

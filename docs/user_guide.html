@@ -223,6 +223,18 @@ Saved things (queries, charts, dashboards, rules) stay. Only the data has to com
     <li>Press <b>Apply</b>. All your charts and dashboards come back with the new data.</li>
   </ol>
   <div class="warn"><b>Note:</b> if a column is missing, e.g. "“sales” is missing: Cost", Apply stays off. This way a wrong report is never shown.</div>
+  <h3>Data cleaned in Transform Data</h3>
+  <p>If a dataset came from <b>Upload &amp; transform</b>, the recipe also keeps the cleaning steps and how each raw file was read
+    (header row, rows skipped at the bottom, what to do with values like <code>N/A</code>). You don't clean next month's files by hand:</p>
+  <ol class="steps">
+    <li>Load the recipe. Those rows say <b>⚙ Run the Transform Data steps on new raw data</b>.</li>
+    <li>In the box above the table, pick this month's raw files, e.g. <code>sales_dec.xlsx</code> for <code>sales.xlsx (header row 4, skip last 1)</code>.
+      Databases and web APIs are fetched again (type the password or key if the recipe has none).</li>
+    <li>Press <b>Apply</b>. The files are read the same way, the steps run, and your charts and dashboards come back.</li>
+  </ol>
+  <div class="tip"><b>Tip:</b> if the header moved down a row (a title line was added), it is found by itself.
+    If something new turns up (a step stops, or <code>N/A</code> in a column that had none), Transform Data opens with the data already read.
+    Fix it there and press <b>Send</b>: you come back to the recipe, the rows say <b>✓ Ready from Transform Data</b>, and you press Apply.</div>
 </section>
 
 <section id="ai">

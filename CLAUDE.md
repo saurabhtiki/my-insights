@@ -3,4 +3,4 @@ Reusable Django add-on: upload CSV/Excel, explore, build queries/charts/dashboar
 Scope: `docs/project.md`. Current plan: `docs/plan.md`.
 
 # Current phase
-Phase D1 built (Upload & transform via Transform Data, several tables, Change steps; 1004 tests, /code-review fixed). Browser check passed (desktop + phone). Next: plan D2 (recipes replay the transform).
+Phase D2 done (recipes replay the Transform Data steps on new raw files; 1021 tests, /code-review + browser check done).

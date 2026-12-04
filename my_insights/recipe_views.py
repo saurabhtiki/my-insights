@@ -12,7 +12,7 @@ from django.views.decorators.csrf import csrf_exempt, csrf_protect
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django_datatable import formula_safe, rows_csv_response
 
-from . import conf, recipe_sources, rules
+from . import conf, recipe_sources, rules, transform_replay
 from .exporting import attachment
 from .exporting import file_name as export_file_name
 from .recipe import (
@@ -28,9 +28,10 @@ from .recipe import (
     sources,
     to_recipe,
 )
+from .transform_replay import TRANSFORM, ReplayFailed, ReplayStopped
 from .uploads import MemoryOnlyUploadHandler
 from .views import page_context, panel_response
-from .workspace import current_workspace
+from .workspace import MB, current_workspace
 
 logger = logging.getLogger(__name__)
 
@@ -139,8 +140,22 @@ def _hold(workspace, recipe: dict) -> None:
     logger.info("Recipe waiting to be matched: %s", recipe["name"])
 
 
+@csrf_exempt  # CSRF is checked in _recipe_match, after the memory-only handler is set
 @require_http_methods(["GET", "POST"])
 def recipe_match(request):
+    """The match screen. Raw files for Transform Data steps come with the form: kept in
+    memory only, like every upload."""
+    handler = MemoryOnlyUploadHandler(
+        request,
+        max_file_bytes=conf.get("MAX_FILE_MB") * MB,
+        max_files=conf.get("MAX_FILES_PER_UPLOAD"),
+    )
+    request.upload_handlers = [handler]
+    return _recipe_match(request, handler)
+
+
+@csrf_protect
+def _recipe_match(request, handler):
     workspace, _ = current_workspace(request)
     if workspace is None or workspace.pending_recipe is None:
         return redirect("my_insights:home")
@@ -160,11 +175,23 @@ def recipe_match(request):
             )
             return _render_match(request, context)
         applying = request.method == "POST" and request.POST.get("action") == "apply"
+        too_big = ""
         if request.method == "POST":
-            matches = _picked(request.POST, recipe)
+            matches = recipe["picked"] = _picked(request.POST, recipe)
             _keep_typed(request.POST, recipe)
+            transform_replay.keep_given(request.POST, request.FILES, recipe, matches)
+            if handler.too_big or handler.too_many:
+                logger.info("Raw files refused on the match screen: too big or too many")
+                too_big = (
+                    f"A file is larger than the {conf.get('MAX_FILE_MB')} MB limit (or too many "
+                    "files at once), so it was not kept."
+                )
         else:
-            matches = guess_matches(recipe, workspace)
+            matches = _last_picks(recipe, workspace)
+        if too_big:
+            return _render_match(
+                request, _match_context(request, workspace, recipe, matches, too_big)
+            )
         if applying and recipe.get("applying"):
             context = _match_context(
                 request,
@@ -178,15 +205,24 @@ def recipe_match(request):
             context = _match_context(request, workspace, recipe, matches)
             return _render_match(request, context)
         recipe["applying"] = True
-    # Applied without holding the lock: fetching an API / database may take a while, and the
-    # user's other pages should keep working meanwhile. apply_recipe locks what it changes.
+    # Applied without holding the lock: fetching an API / database or running Transform Data
+    # steps may take a while, and the user's other pages should keep working meanwhile.
+    # apply_recipe locks what it changes.
+    made: list[int] = []
     try:
-        notice = apply_recipe(workspace, recipe, matches, recipe["typed"])
-    except RecipeError as error:
+        found, made, ran = transform_replay.run(request, workspace, recipe, matches)
+        notice = apply_recipe(workspace, recipe, matches | found, recipe["typed"]) + ran
+    except ReplayStopped as stop:  # Transform Data opened with the data: a person decides
+        return _go(request, stop.url)
+    except (RecipeError, ReplayFailed) as error:
         logger.info("Recipe not applied: %s", error)
+        recipe_sources.remove_fetched(workspace, made)
         with workspace.lock:
             context = _match_context(request, workspace, recipe, matches, str(error))
         return _render_match(request, context)
+    except BaseException:
+        recipe_sources.remove_fetched(workspace, made)  # a bug: still leave nothing behind
+        raise
     finally:
         recipe["applying"] = False
     # Datasets fetched again by the recipe: their exception rules run (no AI).
@@ -195,9 +231,26 @@ def recipe_match(request):
         workspace.done_notice = notice + [line["message"] for line in flags]
         if workspace.pending_recipe is recipe:
             workspace.pending_recipe = None
+    return _go(request, reverse("my_insights:home"))
+
+
+def _last_picks(recipe: dict, workspace) -> dict:
+    """The picks made before (e.g. before a trip to Transform Data), else guessed. A row
+    Transform Data sent a dataset for uses that dataset ("✓ ready")."""
+    guessed = guess_matches(recipe, workspace)
+    picked = recipe.get("picked")
+    if not picked:
+        return guessed
+    ready = {
+        e["id"] for e in sources(recipe) if transform_replay.ready_dataset(recipe, e, workspace)
+    }
+    return {rid: guessed[rid] if rid in ready else picked.get(rid) for rid in guessed}
+
+
+def _go(request, url: str):
     if request.headers.get("HX-Request") == "true":
-        return HttpResponse(status=204, headers={"HX-Redirect": reverse("my_insights:home")})
-    return redirect("my_insights:home")
+        return HttpResponse(status=204, headers={"HX-Redirect": url})
+    return redirect(url)
 
 
 def _render_match(request, context):
@@ -217,6 +270,8 @@ def _picked(data, recipe: dict) -> dict[int, int | None]:
             and not recipe_sources.switched_off(connection)
         ):
             picks[entry["id"]] = recipe_sources.FETCH
+        elif value == TRANSFORM and transform_replay.can_replay(recipe, entry):
+            picks[entry["id"]] = TRANSFORM
         else:
             picks[entry["id"]] = int(value) if re.fullmatch(r"[0-9]{1,9}", value) else None
     return picks
@@ -254,6 +309,15 @@ def _match_context(request, workspace, recipe, matches, refused: str = "") -> di
                 "problem": problems.get(entry["id"], ""),
                 "columns": needed_columns(entry),
                 "fetch": _fetch_info(recipe, entry, typed.get(group, {}), shared_with),
+                "transform": {
+                    "can": transform_replay.can_replay(recipe, entry),
+                    "note": transform_replay.note(entry),
+                    "ready": picked is not None
+                    and getattr(
+                        transform_replay.ready_dataset(recipe, entry, workspace), "dataset_id", None
+                    )
+                    == picked,
+                },
             }
         )
     built = [e["name"] for e in recipe["datasets"] if e["kind"] != "source"]
@@ -264,7 +328,8 @@ def _match_context(request, workspace, recipe, matches, refused: str = "") -> di
         recipe=recipe,
         rows=rows,
         options=candidates(workspace),
-        all_fetched=all(row["picked"] == recipe_sources.FETCH for row in rows),
+        all_fetched=all(row["picked"] in (recipe_sources.FETCH, TRANSFORM) for row in rows),
+        raw_groups=transform_replay.groups(recipe, matches) if recipe.get("transforms") else [],
         ready=not problems,
         refused=refused,
         built_names=built,
