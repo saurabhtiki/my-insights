@@ -335,6 +335,21 @@ def test_link_page_is_prefilled_from_suggestions(client):
 
 
 @pytest.mark.django_db
+def test_link_page_opens_when_suggestions_run_out_of_memory(client, monkeypatch):
+    """Big data near the memory limit: no hints, but the page opens (no error page)."""
+    import duckdb
+
+    def out_of_memory(*_):
+        raise duckdb.OutOfMemoryException("Out of Memory Error: could not allocate block")
+
+    shop_client(client)
+    monkeypatch.setattr(linking, "_unique_columns", out_of_memory)
+    response = client.get(LINK)
+    assert response.status_code == 200
+    assert "75% match" not in response.content.decode()
+
+
+@pytest.mark.django_db
 def test_link_create_and_open(client):
     workspace = shop_client(client)
     sales, items = workspace.datasets.values()

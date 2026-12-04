@@ -491,6 +491,17 @@ def suggest_links(workspace: Workspace) -> list[Suggestion]:
     key = tuple(d.dataset_id for d in base)
     if workspace.suggestion_cache[0] == key:
         return workspace.suggestion_cache[1]
+    try:
+        suggestions = _work_out_suggestions(workspace, base)
+    except duckdb.OutOfMemoryException as error:
+        # Only hints: without them the user picks the datasets and columns by hand.
+        logger.warning("Out of memory working out link suggestions: %s", error)
+        suggestions = []
+    workspace.suggestion_cache = (key, suggestions)
+    return suggestions
+
+
+def _work_out_suggestions(workspace: Workspace, base: list[Dataset]) -> list[Suggestion]:
     connection = workspace.connection
     unique_columns = {d.dataset_id: _unique_columns(connection, d) for d in base}
     best: dict[tuple[int, int], Suggestion] = {}
@@ -545,9 +556,7 @@ def suggest_links(workspace: Workspace) -> list[Suggestion]:
                     )
                 )
     pairs = {pair for s in family for pair in ((s.main_id, s.lookup_id), (s.lookup_id, s.main_id))}
-    suggestions = family + [s for s in suggestions if (s.main_id, s.lookup_id) not in pairs]
-    workspace.suggestion_cache = (key, suggestions)
-    return suggestions
+    return family + [s for s in suggestions if (s.main_id, s.lookup_id) not in pairs]
 
 
 def _has_all_columns(main: Dataset, lookup: Dataset) -> bool:
@@ -561,17 +570,18 @@ def _unique_columns(connection, dataset: Dataset) -> list[ColumnProfile]:
     candidates = [
         c for c in dataset.columns if c.kind in SUGGEST_KINDS and c.blanks < dataset.row_count
     ]
-    if not candidates:
-        return []
-    parts = []
+    unique = []
+    # One column per query: counting distinct values of every column at once needs a big
+    # table of seen values for each, all in memory together.
     for column in candidates:
         value = quote_name(column.name)
         value = f"lower({value})" if column.kind == "text" else value
-        parts.append(f"count(DISTINCT {value}) = count({value})")
-    flags = connection.execute(
-        f"SELECT {', '.join(parts)} FROM {quote_name(dataset.table_name)}"
-    ).fetchall()[0]
-    return [column for column, unique in zip(candidates, flags, strict=True) if unique]
+        (is_unique,) = connection.execute(
+            f"SELECT count(DISTINCT {value}) = count({value}) FROM {quote_name(dataset.table_name)}"
+        ).fetchall()[0]
+        if is_unique:
+            unique.append(column)
+    return unique
 
 
 def _overlap(connection, main, left, lookup, right) -> tuple[int, int]:
