@@ -78,7 +78,7 @@ def _rules_table(request, workspace) -> RowsTable:
         for rule in counted
     ]
     return RowsTable(
-        request.GET,
+        request,
         rows,
         [
             Column("name", "Rule"),
@@ -459,7 +459,7 @@ def _flags_table(request, rule, params=None) -> RowsTable:
         for flag in flags
     ]
     table = RowsTable(
-        request.GET if params is None else params,
+        request if params is None else params,
         rows,
         [
             Column("row_id", "Row id"),

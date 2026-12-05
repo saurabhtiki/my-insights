@@ -375,7 +375,7 @@ def _per_page(dashboard, tile) -> int:
 def _tile_table(request, dashboard, tile, result) -> RowsTable:
     rows = table_rows(result)
     return RowsTable(
-        request.GET,
+        request,
         rows,
         table_columns(result.columns, rows),
         table_id=f"dashboard-table-{tile.tile_id}",
@@ -503,7 +503,7 @@ def _flag_table(request, workspace, dashboard, tile) -> RowsTable:
         for flag in sorted(flags, key=lambda f: (SEVERITY_ORDER[f.rule.severity], f.rule.name))
     ]
     return RowsTable(
-        request.GET,
+        request,
         rows,
         [
             Column("severity", "Severity", type=CHOICE),

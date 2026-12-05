@@ -4,7 +4,7 @@ import logging
 from datetime import date, datetime
 from pathlib import Path
 
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
@@ -526,7 +526,7 @@ def _profile_table(request, dataset) -> RowsTable:
         for column in dataset.columns
     ]
     return RowsTable(
-        request.GET,
+        request,
         rows,
         [
             Column("name", "Column"),
@@ -684,7 +684,7 @@ def flagged_table(request, dataset=None) -> RowsTable:
         for flag in sorted(flags, key=lambda f: (SEVERITY_ORDER[f.rule.severity], f.rule.name))
     ]
     return RowsTable(
-        request.GET,
+        request,
         rows,
         [
             Column("severity", "Severity", type=CHOICE),
@@ -738,7 +738,7 @@ def rows_table(
         for key, column in zip(keys, profiles, strict=True)
     ]
     return RowsTable(
-        request.GET,
+        request if isinstance(request, HttpRequest) else request.GET,  # remembered if real
         rows,
         columns,
         table_id=table_id,

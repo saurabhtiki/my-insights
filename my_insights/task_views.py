@@ -237,7 +237,7 @@ def _tasks_table(request) -> RowsTable:
     if mine:
         shortcuts.append(("Mine", "whose", "me", "Tasks assigned to your login or full name"))
     return RowsTable(
-        request.GET,
+        request,
         rows,
         [
             Column("title", "Task"),
@@ -316,7 +316,7 @@ def _items_table(request, task: Task) -> RowsTable:
         for item in items
     ]
     return RowsTable(
-        request.GET,
+        request,
         rows,
         [
             Column("row_id", "Row id"),
