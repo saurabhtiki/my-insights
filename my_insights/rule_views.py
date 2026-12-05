@@ -471,6 +471,7 @@ def _flags_table(request, rule, params=None) -> RowsTable:
             Column("version", "Version", type=NUMBER),
         ],
         table_id="rule-flags",
+        freeze_first_column=True,
         base_url=request.path,
         search_fields=("row_id", "group_value", "message", *(key for key, _, _ in data_columns)),
         search_placeholder="Find a row, group or reason",

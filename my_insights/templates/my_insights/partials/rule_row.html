@@ -1,13 +1,13 @@
-{% load humanize %}
-<tr class="{% if not row.active %}opacity-60{% endif %}">
-  <td><a class="link link-hover font-medium" href="{% url 'my_insights:rule_detail' row.id %}" title="Open this rule: its SQL, flagged rows and history">{{ row.name }}</a>
+{% load humanize datatable %}
+<tr {% dt_row row row.active|yesno:",opacity-60" %}>
+  <td {% dt_cell row "name" %}><a class="link link-hover font-medium" href="{% url 'my_insights:rule_detail' row.id %}" title="Open this rule: its SQL, flagged rows and history">{{ row.name }}</a>
     {% if row.check_title %}<span class="badge badge-outline badge-sm" title="Made from the ready-made check “{{ row.check_title }}”: it opens as a form">Form</span>{% endif %}
     {% if not row.active %}<span class="badge badge-ghost badge-sm" title="Turned off: it doesn't run">off</span>{% endif %}</td>
-  <td>{{ row.scope }}</td>
-  <td>{% include "my_insights/partials/severity_badge.html" with severity=row.severity_key %}</td>
-  <td>{{ row.datasets }}{% if not row.loaded %} <span class="badge badge-ghost badge-sm" title="This data isn't loaded now, so the rule can't run">not loaded</span>{% endif %}</td>
-  <td>{% include "my_insights/partials/rule_status.html" with rule=row %}</td>
-  <td class="text-right tabular-nums">{{ row.open|intcomma }}</td>
-  <td class="text-right tabular-nums">{% if row.at_risk is not None %}{{ row.at_risk|floatformat:"2g" }}{% endif %}</td>
-  <td class="text-sm text-base-content/70">{% if row.last_run_at %}{{ row.last_run_at|naturaltime }}{% else %}never{% endif %}</td>
+  <td {% dt_cell row "scope" %}>{{ row.scope }}</td>
+  <td {% dt_cell row "severity" %}>{% include "my_insights/partials/severity_badge.html" with severity=row.severity_key %}</td>
+  <td {% dt_cell row "datasets" %}>{{ row.datasets }}{% if not row.loaded %} <span class="badge badge-ghost badge-sm" title="This data isn't loaded now, so the rule can't run">not loaded</span>{% endif %}</td>
+  <td {% dt_cell row "status" %}>{% include "my_insights/partials/rule_status.html" with rule=row %}</td>
+  <td {% dt_cell row "open" "text-right tabular-nums" %}>{{ row.open|intcomma }}</td>
+  <td {% dt_cell row "at_risk" "text-right tabular-nums" %}>{% if row.at_risk is not None %}{{ row.at_risk|floatformat:"2g" }}{% endif %}</td>
+  <td {% dt_cell row "last_run" "text-sm text-base-content/70" %}>{% if row.last_run_at %}{{ row.last_run_at|naturaltime }}{% else %}never{% endif %}</td>
 </tr>

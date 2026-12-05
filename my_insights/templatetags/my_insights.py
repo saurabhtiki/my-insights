@@ -28,3 +28,11 @@ def tile_color(tile) -> str:
 def tile_strong(tile) -> bool:
     """True on a full-colour card: its number and links use the card's text colour."""
     return is_strong(tile)
+
+
+@register.filter
+def severity_row_class(severity: str) -> str:
+    """A flagged row's fill by severity, e.g. <tr {% dt_row row row.flag_severity|severity_row_class %}>."""
+    if not severity:
+        return ""
+    return {"high": "bg-error/15", "medium": "bg-warning/20"}.get(severity, "bg-info/15")

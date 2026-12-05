@@ -1,6 +1,6 @@
-{% load my_insights %}
-<tr>
+{% load my_insights datatable %}
+<tr {% dt_row row %}>
   {% for column in table.columns %}
-  <td class="{% if column.align_right %}text-right tabular-nums{% endif %} max-w-xs truncate">{{ row|shown:column.name }}</td>
+  <td {% dt_cell row column.name column.align_right|yesno:"text-right tabular-nums," "max-w-xs truncate" %}>{{ row|shown:column.name }}</td>
   {% endfor %}
 </tr>
